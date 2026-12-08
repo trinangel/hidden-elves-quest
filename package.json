@@ -1,0 +1,10 @@
+{
+  "name": "hidden-elves-quest",
+  "version": "1.0.0",
+  "description": "Christmas Around the World: Hidden Elves Quest - EFL Winter Camp Web App",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test/verify.mjs"
+  }
+}
