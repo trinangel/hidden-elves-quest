@@ -899,11 +899,12 @@ export function renderStationView({
         Array.isArray(station.sentenceTimings) &&
         station.sentenceTimings.length === count
       ) {
+        const cap = dur > 0 ? dur : Infinity;
         return station.sentenceTimings.map((start, i) => ({
-          start: Math.max(0, Number(start) || 0),
+          start: Math.min(cap, Math.max(0, Number(start) || 0)),
           end:
             i + 1 < count
-              ? Math.max(0, Number(station.sentenceTimings[i + 1]) || dur)
+              ? Math.min(cap, Math.max(0, Number(station.sentenceTimings[i + 1]) || dur))
               : dur
         }));
       }
@@ -918,7 +919,7 @@ export function renderStationView({
       if (!(dur > 0) || station.sentences.length === 0) return -1;
       const bounds = getVideoSentenceBounds(dur);
       for (let i = bounds.length - 1; i >= 0; i -= 1) {
-        if (currentTime + 0.02 >= bounds[i].start) return i;
+        if (currentTime + 0.04 >= bounds[i].start) return i;
       }
       return 0;
     };

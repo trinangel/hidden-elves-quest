@@ -278,6 +278,7 @@ export const STATIONS = {
     elfTagline: 'Hi! I am Leo from Australia!',
     elfAccent: '#0077B6',
     videoUrl: '/videos/Hidden Elves Australia.mp4',
+    sentenceTimings: [0, 3.9, 7.1, 10.3],
     hallwayLocation: '1st Floor South Hallway (near Gym)',
     clueText: '1F South: Look by Gym door!',
     clipTitle: 'Christmas in Australia',
@@ -689,6 +690,7 @@ export const DEFAULT_STATION_CONTENT = (() => {
     out[sid] = JSON.parse(
       JSON.stringify({
         videoUrl: st.videoUrl || null,
+        sentenceTimings: Array.isArray(st.sentenceTimings) ? st.sentenceTimings : null,
         audioUrl: '',
         sentences: st.sentences,
         vocab: st.vocab,
@@ -807,6 +809,12 @@ export function applyStationContentOverrides(overrides) {
     const source = JSON.parse(JSON.stringify(override || defaults));
     const station = STATIONS[sid];
     station.videoUrl = source.videoUrl || null;
+    station.sentenceTimings =
+      station.videoUrl &&
+      station.videoUrl === defaults.videoUrl &&
+      Array.isArray(defaults.sentenceTimings)
+        ? [...defaults.sentenceTimings]
+        : null;
     station.audioUrl = source.audioUrl || '';
     station.sentences = source.sentences;
     station.vocab = source.vocab;

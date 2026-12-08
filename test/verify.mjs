@@ -641,6 +641,7 @@ async function run() {
   assert.equal(STATIONS.japan.audioUrl, '');
   assert.equal(STATIONS.japan.videoUrl, null);
   assert.equal(STATIONS.australia.videoUrl, '/videos/Hidden Elves Australia.mp4');
+  assert.deepEqual(STATIONS.australia.sentenceTimings, [0, 3.9, 7.1, 10.3]);
   assert.equal(
     cleanMediaUrl('/videos/Hidden Elves Australia.mp4'),
     '/videos/Hidden Elves Australia.mp4'
