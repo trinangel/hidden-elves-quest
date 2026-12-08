@@ -11,8 +11,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DEFAULT_DATA_FILE = path.join(__dirname, 'data', 'quest-state.json');
-const DEFAULT_UPLOAD_DIR = path.join(PUBLIC_DIR, 'uploads');
+const BUNDLED_DATA_FILE = path.join(__dirname, 'data', 'quest-state.json');
+const VERCEL_TMP_DIR = path.join(os.tmpdir(), 'hidden-elves-quest');
+const DEFAULT_DATA_FILE = process.env.VERCEL
+  ? path.join(VERCEL_TMP_DIR, 'quest-state.json')
+  : BUNDLED_DATA_FILE;
+const DEFAULT_UPLOAD_DIR = process.env.VERCEL
+  ? path.join(VERCEL_TMP_DIR, 'uploads')
+  : path.join(PUBLIC_DIR, 'uploads');
 const MAX_UPLOAD_BYTES = 300 * 1024 * 1024;
 const UPLOAD_EXTENSIONS = new Set(['.mp4', '.webm', '.mp3', '.wav', '.m4a']);
 
@@ -137,6 +143,16 @@ async function saveUploadStream(req, target, maxBytes) {
   return total;
 }
 
+function pipeFileStream(filePath, streamOpts, res) {
+  return new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(filePath, streamOpts);
+    stream.on('error', reject);
+    res.on('finish', resolve);
+    res.on('close', resolve);
+    stream.pipe(res);
+  });
+}
+
 function serveFile(req, res, filePath, contentType) {
   const stat = fs.statSync(filePath);
   const headers = {
@@ -160,14 +176,14 @@ function serveFile(req, res, filePath, contentType) {
         'Content-Length': end - start + 1
       });
       if (req.method === 'HEAD') return res.end();
-      return fs.createReadStream(filePath, { start, end }).pipe(res);
+      return pipeFileStream(filePath, { start, end }, res);
     }
     res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
     return res.end();
   }
   res.writeHead(200, { ...headers, 'Content-Length': stat.size });
   if (req.method === 'HEAD') return res.end();
-  return fs.createReadStream(filePath).pipe(res);
+  return pipeFileStream(filePath, undefined, res);
 }
 
 function sendJson(res, statusCode, data) {
@@ -267,7 +283,7 @@ export function createQuestServer({
 
   let state = loadState();
 
-  const server = http.createServer(async (req, res) => {
+  const requestHandler = async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = decodeURIComponent(url.pathname);
@@ -457,7 +473,7 @@ export function createQuestServer({
           return;
         }
         const uploadExt = path.extname(uploadPath).toLowerCase();
-        return serveFile(
+      return await serveFile(
           req,
           res,
           uploadPath,
@@ -476,26 +492,49 @@ export function createQuestServer({
 
       let targetFile = resolvedPath;
       if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
+        if (path.extname(safePath) && safePath !== '/index.html') {
+          res.writeHead(404, { 'Cache-Control': 'no-store' });
+          res.end('Not found');
+          return;
+        }
         // SPA fallback for clean reloads if needed
         targetFile = path.join(PUBLIC_DIR, 'index.html');
+        if (!fs.existsSync(targetFile)) {
+          res.writeHead(404, { 'Cache-Control': 'no-store' });
+          res.end('Not found');
+          return;
+        }
       }
 
       const ext = path.extname(targetFile).toLowerCase();
       const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-      return serveFile(req, res, targetFile, contentType);
+      return await serveFile(req, res, targetFile, contentType);
     } catch (err) {
       const code = err.statusCode || 500;
       sendJson(res, code, { error: err.message || 'Server error' });
     }
-  });
+  };
 
+  const server = http.createServer(requestHandler);
+  server.requestHandler = requestHandler;
   return server;
 }
+
+let defaultHandler = null;
+
+export function app(req, res) {
+  if (!defaultHandler) {
+    defaultHandler = createQuestServer().requestHandler;
+  }
+  return defaultHandler(req, res);
+}
+
+export default app;
 
 const isDirectRun =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
 
-if (isDirectRun) {
+if (!process.env.VERCEL && isDirectRun) {
   const PORT = Number(process.env.PORT) || 3000;
   const server = createQuestServer();
   server.listen(PORT, '0.0.0.0', () => {
