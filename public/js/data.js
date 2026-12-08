@@ -277,7 +277,7 @@ export const STATIONS = {
     elfBadge: 'Leo the Surfing Elf',
     elfTagline: 'Hi! I am Leo from Australia!',
     elfAccent: '#0077B6',
-    videoUrl: null,
+    videoUrl: '/videos/Hidden Elves Australia.mp4',
     hallwayLocation: '1st Floor South Hallway (near Gym)',
     clueText: '1F South: Look by Gym door!',
     clipTitle: 'Christmas in Australia',
@@ -715,8 +715,16 @@ function cleanText(value, maxLen, fallback) {
 export function cleanMediaUrl(value) {
   if (typeof value !== 'string') return null;
   const text = value.trim().slice(0, 500);
-  if (!text) return null;
-  if (/^https?:\/\/\S+$/i.test(text) || /^\/uploads\/[\w.\-]+$/.test(text)) return text;
+  if (!text || text.includes('..')) return null;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(text)) {
+    return null;
+  }
+  if (
+    /^https?:\/\/\S+$/i.test(text) ||
+    /^\/(uploads|videos|audio|media)\/[\w.\-% ]+$/i.test(text)
+  ) {
+    return text;
+  }
   return null;
 }
 

@@ -1,4 +1,5 @@
 import {
+  DEFAULT_STATION_CONTENT,
   SAMPLE_CLASSROOM_RECORDS,
   STATIONS,
   STATION_ORDER,
@@ -8,7 +9,8 @@ import {
 } from './data.js';
 import { createIllustratedSnapshot } from './illustrations.js';
 
-const STORAGE_KEY = 'hidden_elves_quest_v1';
+const STORAGE_KEY = 'hidden_elves_quest_v2';
+const LEGACY_STORAGE_KEY = 'hidden_elves_quest_v1';
 const ACTIVE_TEAM_KEY = 'hidden_elves_active_team_v1';
 const CHANNEL_NAME = 'hidden_elves_quest_sync';
 const REACTION_KEYS = ['greatEnglish', 'funPhoto', 'coolFact'];
@@ -49,6 +51,13 @@ export function createEmptyState() {
     isGalleryUnlocked: false,
     updatedAt: Date.now()
   };
+}
+
+function isStaleLocalhostUrl(url) {
+  return (
+    typeof url === 'string' &&
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
+  );
 }
 
 function normalizeState(raw) {
@@ -98,8 +107,22 @@ function normalizeState(raw) {
 
   if (raw.stationContent && typeof raw.stationContent === 'object') {
     for (const sid of STATION_ORDER) {
-      const clean = sanitizeStationContent(sid, raw.stationContent[sid]);
-      if (clean) base.stationContent[sid] = clean;
+      const rawEntry = raw.stationContent[sid];
+      const clean = sanitizeStationContent(sid, rawEntry);
+      if (clean) {
+        const defaultVideo = DEFAULT_STATION_CONTENT[sid]?.videoUrl || null;
+        if (
+          defaultVideo &&
+          (!clean.videoUrl || isStaleLocalhostUrl(rawEntry?.videoUrl)) &&
+          !rawEntry?.videoCleared
+        ) {
+          clean.videoUrl = defaultVideo;
+        }
+        if (isStaleLocalhostUrl(rawEntry?.audioUrl)) {
+          clean.audioUrl = '';
+        }
+        base.stationContent[sid] = clean;
+      }
     }
   }
 
@@ -124,6 +147,7 @@ class QuestStore {
 
   _loadLocal() {
     try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) return normalizeState(JSON.parse(raw));
     } catch {

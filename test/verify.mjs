@@ -9,6 +9,7 @@ import {
   TEAM_LIST,
   applyStationContentOverrides,
   canTeamAccessStation,
+  cleanMediaUrl,
   formatHashtag,
   getDefaultStationContent,
   getNextStationForTeam,
@@ -639,6 +640,12 @@ async function run() {
   assert.equal(STATIONS.japan.sentences[0], originalJapan.sentences[0]);
   assert.equal(STATIONS.japan.audioUrl, '');
   assert.equal(STATIONS.japan.videoUrl, null);
+  assert.equal(STATIONS.australia.videoUrl, '/videos/Hidden Elves Australia.mp4');
+  assert.equal(
+    cleanMediaUrl('/videos/Hidden Elves Australia.mp4'),
+    '/videos/Hidden Elves Australia.mp4'
+  );
+  assert.equal(cleanMediaUrl('http://localhost:3000/uploads/old.mp4'), null);
 
   assert.match(teacherJsText, /Station Content Editor/);
   assert.match(teacherJsText, /data-subview="editor"/);
