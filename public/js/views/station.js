@@ -893,15 +893,54 @@ export function renderStationView({
       }
     };
 
+    const getVideoSentenceBounds = (dur) => {
+      const count = Math.max(1, station.sentences.length);
+      if (
+        Array.isArray(station.sentenceTimings) &&
+        station.sentenceTimings.length === count
+      ) {
+        return station.sentenceTimings.map((start, i) => ({
+          start: Math.max(0, Number(start) || 0),
+          end:
+            i + 1 < count
+              ? Math.max(0, Number(station.sentenceTimings[i + 1]) || dur)
+              : dur
+        }));
+      }
+      const seg = dur / count;
+      return Array.from({ length: count }, (_, i) => ({
+        start: i * seg,
+        end: i + 1 < count ? (i + 1) * seg : dur
+      }));
+    };
+
+    const getSentenceIndexAtTime = (currentTime, dur) => {
+      if (!(dur > 0) || station.sentences.length === 0) return -1;
+      const bounds = getVideoSentenceBounds(dur);
+      for (let i = bounds.length - 1; i >= 0; i -= 1) {
+        if (currentTime + 0.02 >= bounds[i].start) return i;
+      }
+      return 0;
+    };
+
+    let allowSentenceSeek = false;
+
     if (videoEl) {
       let maxWatchedTime = 0;
+      let continuousFromStart = true;
       videoEl.playbackRate = draft.speed === 'slow' ? 0.8 : 1.0;
       videoEl.addEventListener('loadedmetadata', () => {
         updateTimelineUi(0, videoEl.duration || 0, 0);
       });
       videoEl.addEventListener('play', () => {
+        narrator.stop();
         playOverlayBtn?.classList.add('is-hidden');
         if (playBtn) playBtn.textContent = '⏸';
+        const dur = videoEl.duration || 0;
+        if (dur > 0) {
+          activeSentenceIdx = getSentenceIndexAtTime(videoEl.currentTime, dur);
+          updatePlaybackUi();
+        }
       });
       videoEl.addEventListener('pause', () => {
         playOverlayBtn?.classList.remove('is-hidden');
@@ -914,8 +953,29 @@ export function renderStationView({
         const dur = videoEl.duration || 0;
         const ratio = dur > 0 ? videoEl.currentTime / dur : 0;
         updateTimelineUi(videoEl.currentTime, dur, ratio);
+
+        if (dur > 0 && (!videoEl.paused || videoEl.currentTime > 0)) {
+          const nextIdx = getSentenceIndexAtTime(videoEl.currentTime, dur);
+          if (nextIdx >= 0 && !videoEl.seeking) {
+            draft.heardSentences.add(nextIdx);
+          }
+          if (nextIdx !== activeSentenceIdx) {
+            activeSentenceIdx = nextIdx;
+            updatePlaybackUi();
+          }
+        }
       });
       videoEl.addEventListener('seeking', () => {
+        if (videoEl.currentTime <= 0.25) {
+          continuousFromStart = true;
+        }
+        if (allowSentenceSeek) {
+          allowSentenceSeek = false;
+          if (videoEl.currentTime > maxWatchedTime + 0.5) {
+            continuousFromStart = false;
+          }
+          return;
+        }
         if (!mediaCompleted && videoEl.currentTime > maxWatchedTime + 0.5) {
           videoEl.currentTime = maxWatchedTime;
           onToast('🔒 Please watch the full video without skipping ahead!');
@@ -927,7 +987,25 @@ export function renderStationView({
         root.querySelector('#scene-wrapper svg')?.classList.remove('scene-playing');
         const dur = videoEl.duration || 0;
         updateTimelineUi(dur, dur, 1);
-        handleStoryComplete();
+        if (station.sentences.length > 0) {
+          draft.heardSentences.add(station.sentences.length - 1);
+          if (continuousFromStart) {
+            for (let i = 0; i < station.sentences.length; i += 1) {
+              draft.heardSentences.add(i);
+            }
+          }
+        }
+        activeSentenceIdx = -1;
+        updatePlaybackUi();
+        if (
+          mediaCompleted ||
+          continuousFromStart ||
+          draft.heardSentences.size >= station.sentences.length
+        ) {
+          handleStoryComplete();
+        } else {
+          onToast('🎧 Watch all 4 sentences from the beginning to unlock the quiz!');
+        }
       });
 
       // Animate the illustrated scene while a teacher-uploaded audio track plays
@@ -1033,10 +1111,16 @@ export function renderStationView({
     playBtn?.addEventListener('click', toggleStoryPlayback);
     playOverlayBtn?.addEventListener('click', toggleStoryPlayback);
     sceneWrapperEl?.addEventListener('click', toggleStoryPlayback);
+    if (videoEl && videoEl.tagName === 'VIDEO') {
+      videoEl.addEventListener('click', toggleStoryPlayback);
+    }
 
     replayBtn?.addEventListener('click', () => {
       if (videoEl) {
+        allowSentenceSeek = true;
         videoEl.currentTime = 0;
+        activeSentenceIdx = 0;
+        updatePlaybackUi();
         startStoryPlayback();
       } else {
         narrator.playSentences(station.sentences, 0);
@@ -1071,6 +1155,29 @@ export function renderStationView({
     root.querySelectorAll('[data-sentence-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.sentenceIdx);
+        if (videoEl) {
+          narrator.stop();
+          activeSentenceIdx = idx;
+          updatePlaybackUi();
+          const seekToSegment = () => {
+            const dur = videoEl.duration || 0;
+            if (dur > 0) {
+              const bounds = getVideoSentenceBounds(dur);
+              const targetSec = bounds[idx]?.start ?? 0;
+              allowSentenceSeek = true;
+              videoEl.currentTime = targetSec;
+              updateTimelineUi(targetSec, dur, targetSec / dur);
+            }
+            startStoryPlayback();
+          };
+          if (videoEl.readyState >= 1 && videoEl.duration > 0) {
+            seekToSegment();
+          } else {
+            videoEl.addEventListener('loadedmetadata', seekToSegment, { once: true });
+            videoEl.load();
+          }
+          return;
+        }
         narrator.playSentences(station.sentences, idx);
       });
     });
@@ -1078,6 +1185,9 @@ export function renderStationView({
     root.querySelectorAll('[data-speak-word]').forEach((btn) => {
       btn.addEventListener('click', () => {
         narrator.stop();
+        if (videoEl && !videoEl.paused) {
+          videoEl.pause();
+        }
         speakText(btn.dataset.speakWord, 0.8);
       });
     });

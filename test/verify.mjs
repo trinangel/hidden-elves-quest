@@ -659,6 +659,9 @@ async function run() {
   assert.doesNotMatch(stationJsText, /preview-banner/);
   assert.match(stationJsText, /Back to Station Editor/);
   assert.match(stationJsText, /station-narration/);
+  assert.match(stationJsText, /getVideoSentenceBounds/);
+  assert.match(stationJsText, /seekToSegment/);
+  assert.match(cssText, /\.station-video\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/);
   assert.match(appJsText, /preview: 'teacher'/);
   assert.match(appJsText, /setStationPreview\(null\)/);
   assert.match(cssText, /\.preview-banner\s*\{/);

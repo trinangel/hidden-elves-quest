@@ -836,8 +836,13 @@ button {
 
 .media-viewport {
   position: relative;
+  width: 100%;
   border-radius: 14px;
   overflow: hidden;
+}
+
+.media-viewport:has(.station-video) {
+  aspect-ratio: 16 / 9;
 }
 
 .scene-clickable {
@@ -2136,10 +2141,13 @@ button {
 
 .station-video {
   width: 100%;
-  max-height: 360px;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
   border-radius: 14px;
   background: var(--forest-900);
   display: block;
+  cursor: pointer;
 }
 
 .quiz-lock-banner {
