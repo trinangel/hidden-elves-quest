@@ -457,6 +457,12 @@ async function run() {
   assert.match(stationJsText, /isQuestionAnswerCorrect/);
   assert.match(stationJsText, /vocab-ko-pill/);
   assert.match(stationJsText, /speakText\(btn\.dataset\.speakWord, 0\.8\)/);
+  const audioJsText = fs.readFileSync(
+    path.join(process.cwd(), 'public', 'js', 'audio.js'),
+    'utf8'
+  );
+  assert.match(audioJsText, /new Audio\(`\/audio\/\$\{encodeURIComponent\(word\)\}\.mp3`\)/);
+  assert.match(audioJsText, /speakViaSpeechSynthesis/);
   assert.match(stationJsText, /custom-hashtag-input/);
   assert.match(stationJsText, /I'm Captain #\$\{nextCaptainNum\}/);
   assert.match(stationJsText, /syncWordBankContext/);

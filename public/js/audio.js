@@ -62,7 +62,21 @@ function pickEnglishVoice() {
   );
 }
 
-export function speakText(text, rate = 0.92) {
+let activeWordAudio = null;
+
+function stopActiveWordAudio() {
+  if (!activeWordAudio) return;
+  const prev = activeWordAudio;
+  activeWordAudio = null;
+  try {
+    prev.pause();
+    prev.removeAttribute('src');
+  } catch {
+    // ignore
+  }
+}
+
+function speakViaSpeechSynthesis(text, rate = 0.92) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) {
     return;
   }
@@ -78,6 +92,66 @@ export function speakText(text, rate = 0.92) {
   } catch {
     // Speech synthesis unavailable
   }
+}
+
+export function speakText(text, rate = 0.92) {
+  const trimmed = String(text || '').trim();
+  if (typeof window === 'undefined' || !trimmed) {
+    return;
+  }
+
+  stopActiveWordAudio();
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+
+  const word = trimmed.toLowerCase();
+  const isVocabTerm =
+    typeof Audio !== 'undefined' &&
+    word.split(/\s+/).length <= 3 &&
+    !/[.!?]/.test(word) &&
+    !word.includes('/') &&
+    !word.includes('\\');
+
+  if (isVocabTerm) {
+    try {
+      const audio = new Audio(`/audio/${encodeURIComponent(word)}.mp3`);
+      activeWordAudio = audio;
+      let handledFallback = false;
+      const fallbackToTts = () => {
+        if (handledFallback || activeWordAudio !== audio) return;
+        handledFallback = true;
+        activeWordAudio = null;
+        speakViaSpeechSynthesis(trimmed, rate);
+      };
+
+      audio.addEventListener('error', fallbackToTts, { once: true });
+      audio.addEventListener(
+        'ended',
+        () => {
+          if (activeWordAudio === audio) activeWordAudio = null;
+        },
+        { once: true }
+      );
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err) => {
+          if (err?.name === 'AbortError' && activeWordAudio !== audio) return;
+          fallbackToTts();
+        });
+      }
+      return;
+    } catch {
+      activeWordAudio = null;
+    }
+  }
+
+  speakViaSpeechSynthesis(trimmed, rate);
 }
 
 export function estimateSentenceDurationMs(text, rate = 1.0) {
@@ -224,6 +298,7 @@ export class NarratorController {
 
   stop() {
     this._runToken += 1;
+    stopActiveWordAudio();
     if (this._timerId) {
       clearTimeout(this._timerId);
       this._timerId = null;
