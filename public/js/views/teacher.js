@@ -471,7 +471,7 @@ export function renderTeacherView({
         if (!entry) continue;
         if (entry.status !== 'not_started') teamHasActivity = true;
         if (entry.status === 'completed') completedCells += 1;
-        if ((entry.attempts || 0) >= 2 && entry.status !== 'completed') {
+        if ((entry.attempts || 0) >= 2) {
           strugglingCells += 1;
         }
       }
@@ -486,7 +486,7 @@ export function renderTeacherView({
         };
         const routeOrder = team.route.indexOf(sid) + 1;
         const attempts = entry.attempts || 0;
-        const needsHelp = attempts >= 2 && entry.status !== 'completed';
+        const needsHelp = attempts >= 2;
         const statusLabel =
           entry.status === 'completed'
             ? '✅ Done'
@@ -499,6 +499,7 @@ export function renderTeacherView({
         );
 
         const triesText = `${attempts} ${attempts === 1 ? 'try' : 'tries'}${needsHelp ? ' ⚠️' : ''}`;
+        const helpBadge = needsHelp ? '<span class="cell-help-badge" title="2+ quiz tries">⚠️</span>' : '';
 
         return `
           <td class="matrix-country-td">
@@ -506,6 +507,7 @@ export function renderTeacherView({
               class="matrix-cell status-${entry.status} ${needsHelp ? 'needs-help' : ''}"
               ${matchingPostcard ? `data-open-postcard="${matchingPostcard.id}" style="cursor:pointer;"` : ''}
             >
+              ${helpBadge}
               <div class="cell-stop-line">Stop #${routeOrder}</div>
               <div class="cell-status-label">${statusLabel}</div>
               <div class="cell-tries-line">${triesText}</div>
