@@ -223,37 +223,43 @@ export function renderQuestHubView({
       `)
     ].join('');
 
+    const currentCaptainNum = Math.min(route.length, completedTotal + 1);
+
     const passportGridHtml = [
-      ...completedStations.map((sid) => {
+      ...completedStations.map((sid, doneIdx) => {
         const st = STATIONS[sid];
+        const slotNum = doneIdx + 1;
         return `
           <button type="button" class="passport-stamp-card is-unlocked" data-nav-station="${sid}">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <span style="font-size:0.78rem; font-weight:900; color:var(--forest-800);">FOUND</span>
-              <span>✅</span>
+            <div class="passport-card-top">
+              <span class="passport-slot-badge is-found">#${slotNum} • FOUND</span>
+              <span aria-hidden="true">✅</span>
             </div>
-            <div style="display:flex; align-items:center; gap:8px; margin-top:6px;">
+            <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
               ${renderFlagSvg(sid)}
               <strong style="font-size:1rem; color:var(--forest-900);">${escapeHtml(st.country)}</strong>
             </div>
-            <div style="font-size:0.78rem; color:var(--ink-500); font-weight:700; margin-top:4px;">
-              Tap to review
+            <div style="font-size:0.78rem; color:var(--forest-700); font-weight:600; margin-top:4px;">
+              Tap to review →
             </div>
           </button>
         `;
       }),
       ...Array.from({ length: lockedSlotCount }, (_, lockIdx) => {
+        const slotNum = completedStations.length + lockIdx + 1;
         const isNextSlot = !allComplete && lockIdx === 0;
         return `
-          <div class="passport-stamp-card is-locked ${isNextSlot ? 'is-next-target' : ''}">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-              <span style="font-size:0.78rem; font-weight:900; color:var(--ink-500);">MYSTERY</span>
-              <span>🔒</span>
+          <div class="passport-stamp-card ${isNextSlot ? 'is-next-target' : 'is-locked is-future-lock'}">
+            <div class="passport-card-top">
+              <span class="passport-slot-badge ${isNextSlot ? 'is-up-next' : 'is-locked-num'}">
+                ${isNextSlot ? `#${slotNum} • UP NEXT` : `#${slotNum}`}
+              </span>
+              <span aria-hidden="true">${isNextSlot ? '🔎' : '🔒'}</span>
             </div>
-            <div style="font-size:1rem; font-weight:900; color:var(--ink-700); margin-top:8px;">
+            <div class="passport-card-title">
               Mystery Elf
             </div>
-            <div style="font-size:0.78rem; color:var(--ink-500); font-weight:700; margin-top:2px;">
+            <div class="passport-card-sub">
               Scan QR to unlock
             </div>
           </div>
@@ -299,20 +305,28 @@ export function renderQuestHubView({
         }
 
         <section class="step-card mystery-riddle-card">
-          <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:14px;">
-            ${renderElfSvg(team.color, 58)}
-            <div>
-              <div class="step-badge" style="margin-bottom:4px;">
-                ${allComplete ? '🎉 Passport Complete' : `🛂 Team Mission Passport • ${completedTotal} / ${route.length} Found`}
+          <div class="passport-header-row">
+            <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+              ${renderElfSvg(team.color, 58)}
+              <div>
+                <div class="step-badge" style="margin-bottom:4px;">
+                  ${allComplete ? '🎉 Passport Complete' : `🛂 Team Mission Passport • ${completedTotal} / ${route.length} Found`}
+                </div>
+                <h1 style="margin:0; font-size:clamp(1.35rem, 3.6vw, 1.85rem); color:var(--forest-900);">
+                  ${
+                    allComplete
+                      ? `You Found All ${route.length} Hidden Elves!`
+                      : `${escapeHtml(team.name)} — Find the Hidden Elves!`
+                  }
+                </h1>
               </div>
-              <h1 style="margin:0; font-size:clamp(1.35rem, 3.6vw, 1.85rem); color:var(--forest-900);">
-                ${
-                  allComplete
-                    ? `You Found All ${route.length} Hidden Elves!`
-                    : `${escapeHtml(team.name)} — Find the Hidden Elves!`
-                }
-              </h1>
             </div>
+            <span
+              class="captain-turn-badge"
+              style="--team-color:${team.color}; --team-soft:${team.softBg}; --team-border:${team.border};"
+            >
+              ${allComplete ? '🏆 All 5 Captains Done' : `👑 Captain #${currentCaptainNum}`}
+            </span>
           </div>
 
           <div class="passport-stamp-grid">
@@ -336,20 +350,13 @@ export function renderQuestHubView({
               <div style="display:flex; align-items:center; gap:14px;">
                 <div class="mystery-badge-circle" aria-hidden="true">❓</div>
                 <div>
-                  <div style="font-size:0.9rem; font-weight:900; color:var(--cranberry-600);">
+                  <div style="font-size:0.9rem; font-weight:700; color:var(--cranberry-600);">
                     Next Elf Clue:
                   </div>
-                  <div style="font-size:1.14rem; font-weight:800; color:var(--forest-900); margin-top:3px;">
+                  <div style="font-size:1.14rem; font-weight:700; color:var(--forest-900); margin-top:3px;">
                     🔎 ${escapeHtml(store.getStationClue(nextStation.id))}
                   </div>
                 </div>
-              </div>
-            </div>
-
-            <div class="captain-swap-banner" style="margin-top:16px;">
-              <div class="captain-swap-icon">📷🔍</div>
-              <div style="font-size:1.12rem; font-weight:900;">
-                Find the next elf and scan the QR!
               </div>
             </div>
 

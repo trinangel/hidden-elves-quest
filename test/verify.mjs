@@ -18,6 +18,7 @@ import {
 } from '../public/js/data.js';
 import { encodeQrMatrix, renderQrSvg } from '../public/js/qr.js';
 import { NarratorController } from '../public/js/audio.js';
+import { isMobileCameraDevice } from '../public/js/image.js';
 import { createQuestServer } from '../server.mjs';
 
 async function run() {
@@ -145,6 +146,43 @@ async function run() {
       const res = await fetch(`${baseUrl}${assetPath}`);
       assert.equal(res.status, 200, `Expected 200 for ${assetPath}, got ${res.status}`);
     }
+
+    // Verify HTTP Range (206 Partial Content) support for static MP4 seeking
+    const videoUrl = `${baseUrl}${encodeURI(STATIONS.australia.videoUrl)}`;
+    const headRangeRes = await fetch(videoUrl, {
+      headers: { Range: 'bytes=0-1023' }
+    });
+    assert.equal(headRangeRes.status, 206, 'Expected 206 Partial Content for MP4 Range request');
+    assert.equal(headRangeRes.headers.get('accept-ranges'), 'bytes');
+    assert.equal(headRangeRes.headers.get('content-type'), 'video/mp4');
+    assert.match(headRangeRes.headers.get('cache-control') || '', /public,\s*max-age=3600/);
+    assert.match(headRangeRes.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
+    assert.equal(Number(headRangeRes.headers.get('content-length')), 1024);
+    const firstChunk = await headRangeRes.arrayBuffer();
+    assert.equal(firstChunk.byteLength, 1024);
+
+    const totalSize = Number((headRangeRes.headers.get('content-range') || '').split('/')[1]);
+    assert.ok(totalSize > 100000, 'Expected Australia MP4 total byte size > 100 KB');
+
+    const midSeekRes = await fetch(videoUrl, {
+      headers: { Range: 'bytes=65536-69631' }
+    });
+    assert.equal(midSeekRes.status, 206, 'Expected 206 Partial Content for mid-file MP4 seek');
+    assert.equal(midSeekRes.headers.get('content-range'), `bytes 65536-69631/${totalSize}`);
+    const midChunk = await midSeekRes.arrayBuffer();
+    assert.equal(midChunk.byteLength, 4096);
+
+    const tailStart = Math.max(0, totalSize - 8192);
+    const tailSeekRes = await fetch(videoUrl, {
+      headers: { Range: `bytes=${tailStart}-` }
+    });
+    assert.equal(tailSeekRes.status, 206, 'Expected 206 Partial Content for open-ended MP4 tail seek');
+    assert.equal(
+      tailSeekRes.headers.get('content-range'),
+      `bytes ${tailStart}-${totalSize - 1}/${totalSize}`
+    );
+    const tailChunk = await tailSeekRes.arrayBuffer();
+    assert.equal(tailChunk.byteLength, totalSize - tailStart);
 
     const initialRes = await fetch(`${baseUrl}/api/state`);
     assert.equal(initialRes.status, 200);
@@ -484,8 +522,8 @@ async function run() {
   assert.match(teacherJsText, /Fun Photo!/);
   assert.match(teacherJsText, /Cool Fact!/);
   assert.match(teacherJsText, /Edit Hiding-Spot Clues/);
-  assert.match(teacherJsText, /btn-open-korea-demo/);
-  assert.match(teacherJsText, /Korea Tutorial/);
+  assert.doesNotMatch(teacherJsText, /btn-open-korea-demo/);
+  assert.doesNotMatch(teacherJsText, /Korea Tutorial/);
   assert.match(teacherJsText, /Student Gallery: Locked \(Period 3\)/);
   assert.match(teacherJsText, /Student Gallery: Unlocked \(Period 4\)/);
   assert.match(teacherJsText, /Unlock for Period 4/);
@@ -496,9 +534,17 @@ async function run() {
   assert.match(teacherJsText, /kpi-icon-badge/);
   assert.match(teacherJsText, /strugglingCells >= 1 \? 'is-alert' : ''/);
   assert.match(teacherJsText, /matrix-warning-pill/);
-  assert.match(teacherJsText, /const isStarted = entry\.status !== 'not_started'/);
+  assert.match(teacherJsText, /kpi-accent-blue/);
+  assert.match(teacherJsText, /kpi-accent-green/);
+  assert.match(teacherJsText, /kpi-accent-gold/);
+  assert.match(teacherJsText, /kpi-accent-coral/);
+  assert.match(teacherJsText, /kpi-progress-track/);
+  assert.match(teacherJsText, /cell-stop-line/);
+  assert.match(teacherJsText, /cell-status-label/);
+  assert.match(teacherJsText, /cell-tries-line/);
   assert.match(cssText, /\.mode-tab\.is-active\s*\{[^}]*background:\s*#FFFFFF;/);
   assert.match(cssText, /\.kpi-card\.is-alert\s*\{/);
+  assert.match(cssText, /\.ticker-thumb\s*\{[^}]*width:\s*72px;[^}]*height:\s*56px;/);
 
   const studentGalleryJsText = fs.readFileSync(
     path.join(process.cwd(), 'public', 'js', 'views', 'student-gallery.js'),
@@ -516,7 +562,9 @@ async function run() {
   assert.match(hubJsText, /Mystery Elf/);
   assert.match(hubJsText, /Team Mission Passport/);
   assert.match(hubJsText, /Next Elf Clue:/);
-  assert.match(hubJsText, /Find the next elf and scan the QR!/);
+  assert.doesNotMatch(hubJsText, /captain-swap-banner/);
+  assert.match(hubJsText, /#\$\{slotNum\} • UP NEXT/);
+  assert.match(hubJsText, /👑 Captain #\$\{currentCaptainNum\}/);
   assert.match(hubJsText, /btn-scan-block/);
   assert.match(hubJsText, /Open Camera \/ Scan QR/);
   assert.match(hubJsText, /Teacher Fallback: Manual Unlock/);
@@ -533,7 +581,14 @@ async function run() {
   assert.doesNotMatch(landingJsText, /team\.route\.map/);
   assert.doesNotMatch(landingJsText, /btn-start-demo/);
   assert.doesNotMatch(landingJsText, /Practice Demo/);
+  assert.match(landingJsText, /<a[^>]*id="btn-how-to-play"[^>]*class="how-to-play-corner-link"/);
+  assert.match(landingJsText, /<span>How to Play<\/span>/);
   assert.match(landingJsText, /<a[^>]*id="btn-open-teacher"[^>]*class="teacher-corner-link"/);
+  assert.ok(
+    landingJsText.indexOf('id="btn-how-to-play"') <
+      landingJsText.indexOf('id="btn-open-teacher"'),
+    'How to Play button should sit directly to the left of Teacher View'
+  );
   assert.match(landingJsText, /renderTeamCharacterSvg\(team\.id\)/);
   assert.match(landingJsText, /renderTeamStampIconSvg\(team\.id,\s*earned\)/);
   assert.match(landingJsText, /renderQrMiniIconSvg\(\)/);
@@ -549,6 +604,7 @@ async function run() {
   );
   assert.match(cssText, /\.hero-banner\s*\{[^}]*width:\s*100%;[^}]*border-radius:\s*0;/);
   assert.match(cssText, /\.hero-atmosphere-svg\s*\{[^}]*opacity:\s*0\.068;/);
+  assert.match(cssText, /\.how-to-play-corner-link\s*\{[^}]*border-radius:\s*999px;/);
   assert.match(cssText, /\.teacher-corner-link\s*\{[^}]*border-radius:\s*999px;/);
   assert.match(cssText, /\.team-card\.is-quest-active\s*\{/);
   assert.match(cssText, /\.team-card-cta\s*\{[^}]*border-bottom:\s*4px solid/);
@@ -570,12 +626,13 @@ async function run() {
   assert.match(appJsText, /view === 'student-gallery'/);
   assert.match(appJsText, /Your teacher will unlock the Postcard Gallery in Period 4!/);
 
-  console.log('7. Verifying strict QR-scan route access gating & teacher-only Korea tutorial...');
+  console.log('7. Verifying strict QR-scan route access gating & public How to Play tutorial...');
   assert.deepEqual(canTeamAccessStation('red', 'demo', {}), {
-    allowed: false,
-    reason: 'teacher_only'
+    allowed: true,
+    reason: 'tutorial',
+    stepNumber: 0
   });
-  assert.match(appJsText, /if\s*\(station === 'demo'\)\s*\{\s*if\s*\(!isTeacherUnlocked\(\)\)/);
+  assert.doesNotMatch(appJsText, /if\s*\(station === 'demo'\)\s*\{\s*if\s*\(!isTeacherUnlocked\(\)\)/);
   assert.deepEqual(canTeamAccessStation('red', 'mexico', {}), {
     allowed: true,
     reason: 'current',
@@ -665,9 +722,92 @@ async function run() {
   assert.match(stationJsText, /Teacher Preview/);
   assert.doesNotMatch(stationJsText, /preview-banner/);
   assert.match(stationJsText, /Back to Station Editor/);
+  assert.match(stationJsText, /🎉 Demo Finished! Are You Ready\?/);
+  assert.match(stationJsText, /🧭 How to Play:/);
+  assert.match(stationJsText, /This is a team activity\./);
+  assert.match(stationJsText, /<li>With your team, read the hint!<\/li>/);
+  assert.match(stationJsText, /<li>Use the hint to find the hidden elf!<\/li>/);
+  assert.match(stationJsText, /<li>Scan the elf's QR code\.<\/li>/);
+  assert.match(
+    stationJsText,
+    /<li>Like this practice round, watch the video, answer the quiz, and send a postcard!<\/li>/
+  );
+  assert.match(stationJsText, /<li>Change the leader each round\.<\/li>/);
   assert.match(stationJsText, /station-narration/);
   assert.match(stationJsText, /getVideoSentenceBounds/);
+  assert.match(stationJsText, /getSentenceTargetTime/);
+  assert.match(stationJsText, /reuseMediaStage/);
   assert.match(stationJsText, /seekToSegment/);
+  assert.match(stationJsText, /videoEl\.readyState >= 1/);
+  assert.match(stationJsText, /videoEl\.currentTime = targetTime/);
+  assert.match(stationJsText, /📷 Take a Picture/);
+  assert.doesNotMatch(stationJsText, /Take \/ Upload Photo/);
+  assert.match(
+    stationJsText,
+    /<input\s+id="camera-file-input"[\s\S]*?accept="image\/\*"[\s\S]*?capture="environment"\s*>/
+  );
+  assert.match(
+    stationJsText,
+    /<input\s+id="gallery-file-input"\s+class="hidden-file-input"\s+type="file"\s+accept="image\/\*"\s*>/
+  );
+  assert.match(stationJsText, /id="webcam-capture-modal"/);
+  assert.match(stationJsText, /id="webcam-preview-video"/);
+  assert.match(stationJsText, /id="btn-snap-webcam"/);
+  assert.match(stationJsText, /📸 Snap Photo/);
+  assert.match(stationJsText, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(stationJsText, /captureVideoFrameDataUrl\(webcamVideoEl\)/);
+
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148',
+      maxTouchPoints: 5
+    }),
+    true
+  );
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-X210) AppleWebKit/537.36 Chrome/126.0.0.0',
+      maxTouchPoints: 5
+    }),
+    true
+  );
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15',
+      maxTouchPoints: 5
+    }),
+    true,
+    'iPadOS desktop-mode Safari should use native mobile camera input'
+  );
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36',
+      maxTouchPoints: 0
+    }),
+    false
+  );
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36',
+      maxTouchPoints: 10
+    }),
+    false,
+    'Touchscreen Windows laptops should open the in-app webcam modal rather than Windows file dialog'
+  );
+  assert.equal(
+    isMobileCameraDevice({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/157.0.0.0 Safari/537.36',
+      maxTouchPoints: 0
+    }),
+    false
+  );
+  const illustrationsJsText = fs.readFileSync(
+    path.join(process.cwd(), 'public', 'js', 'illustrations.js'),
+    'utf8'
+  );
+  assert.match(illustrationsJsText, /const W = 640;\s*const H = 480;/);
+  assert.match(illustrationsJsText, /const padX = 50;/);
+  assert.match(illustrationsJsText, /ELF POST ★ 25/);
   assert.match(cssText, /\.station-video\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;[^}]*object-fit:\s*cover;/);
   assert.match(appJsText, /preview: 'teacher'/);
   assert.match(appJsText, /setStationPreview\(null\)/);

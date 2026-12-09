@@ -497,7 +497,7 @@ export function getTeamRoute(teamId) {
 
 export function canTeamAccessStation(teamId, stationId, teamProgress = {}) {
   if (stationId === 'demo') {
-    return { allowed: false, reason: 'teacher_only' };
+    return { allowed: true, reason: 'tutorial', stepNumber: 0 };
   }
   const route = getTeamRoute(teamId);
   const stepIndex = route.indexOf(stationId);

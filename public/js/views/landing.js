@@ -20,6 +20,7 @@ export function renderLandingView({
   root,
   pendingStationId,
   onSelectTeam,
+  onOpenTutorial,
   onOpenStudentGallery,
   onUnlockTeacher
 }) {
@@ -95,10 +96,19 @@ export function renderLandingView({
     <div class="landing-page">
     <header class="hero-banner">
       ${renderHeroAtmosphereSvg()}
-      <a href="?mode=teacher" id="btn-open-teacher" class="teacher-corner-link">
-        ${renderLockMiniIconSvg()}
-        <span>Teacher View</span>
-      </a>
+      <div class="hero-corner-actions">
+        <a href="?station=demo" id="btn-how-to-play" class="how-to-play-corner-link">
+          <svg class="how-to-play-mini-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>
+          </svg>
+          <span>How to Play</span>
+        </a>
+        <a href="?mode=teacher" id="btn-open-teacher" class="teacher-corner-link">
+          ${renderLockMiniIconSvg()}
+          <span>Teacher View</span>
+        </a>
+      </div>
       <div class="hero-banner-inner">
         <h1 class="hero-title">Christmas Around the World: Hidden Elves Quest</h1>
         <p class="hero-subtitle">
@@ -189,6 +199,11 @@ export function renderLandingView({
 
   root.querySelector('#btn-open-student-gallery')?.addEventListener('click', () => {
     onOpenStudentGallery?.();
+  });
+
+  root.querySelector('#btn-how-to-play')?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    onOpenTutorial?.();
   });
 
   const pinModal = root.querySelector('#pin-modal');

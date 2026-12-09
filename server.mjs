@@ -20,6 +20,7 @@ const DEFAULT_UPLOAD_DIR = process.env.VERCEL
   ? path.join(VERCEL_TMP_DIR, 'uploads')
   : path.join(PUBLIC_DIR, 'uploads');
 const MAX_UPLOAD_BYTES = 300 * 1024 * 1024;
+const MAX_VERCEL_RANGE_CHUNK = 3 * 1024 * 1024;
 const UPLOAD_EXTENSIONS = new Set(['.mp4', '.webm', '.mp3', '.wav', '.m4a']);
 
 const MIME_TYPES = {
@@ -146,30 +147,77 @@ async function saveUploadStream(req, target, maxBytes) {
 function pipeFileStream(filePath, streamOpts, res) {
   return new Promise((resolve, reject) => {
     const stream = fs.createReadStream(filePath, streamOpts);
-    stream.on('error', reject);
-    res.on('finish', resolve);
-    res.on('close', resolve);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    stream.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    res.on('finish', finish);
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+      finish();
+    });
     stream.pipe(res);
   });
 }
 
 function serveFile(req, res, filePath, contentType) {
   const stat = fs.statSync(filePath);
+  const isMedia = contentType.startsWith('video/') || contentType.startsWith('audio/');
   const headers = {
     'Content-Type': contentType,
-    'Cache-Control': 'no-store',
-    'Accept-Ranges': 'bytes'
+    'Cache-Control': isMedia ? 'public, max-age=3600' : 'no-store',
+    'Accept-Ranges': 'bytes',
+    'Last-Modified': stat.mtime.toUTCString(),
+    ETag: `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`
   };
   const rangeHeader = req.headers.range;
-  const match = rangeHeader ? /^bytes=(\d*)-(\d*)$/.exec(rangeHeader) : null;
+  const match =
+    typeof rangeHeader === 'string'
+      ? /^bytes=(\d*)-(\d*)/.exec(rangeHeader.trim())
+      : null;
   if (match) {
-    const start =
-      match[1] === '' ? Math.max(0, stat.size - Number(match[2])) : Number(match[1]);
-    const end =
-      match[1] === '' || match[2] === ''
-        ? stat.size - 1
-        : Math.min(Number(match[2]), stat.size - 1);
-    if (start <= end && start < stat.size) {
+    if (match[1] === '' && match[2] === '') {
+      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
+      return res.end();
+    }
+    let start;
+    let end;
+    if (match[1] === '') {
+      const suffixLen = Number(match[2]);
+      if (!suffixLen || suffixLen <= 0) {
+        res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
+        return res.end();
+      }
+      start = Math.max(0, stat.size - suffixLen);
+      end = stat.size - 1;
+    } else {
+      start = Number(match[1]);
+      if (match[2] === '') {
+        end =
+          process.env.VERCEL && isMedia
+            ? Math.min(start + MAX_VERCEL_RANGE_CHUNK - 1, stat.size - 1)
+            : stat.size - 1;
+      } else {
+        end = Math.min(Number(match[2]), stat.size - 1);
+        if (process.env.VERCEL && isMedia && end - start + 1 > MAX_VERCEL_RANGE_CHUNK) {
+          end = start + MAX_VERCEL_RANGE_CHUNK - 1;
+        }
+      }
+    }
+    if (
+      Number.isInteger(start) &&
+      Number.isInteger(end) &&
+      start >= 0 &&
+      start <= end &&
+      start < stat.size
+    ) {
       res.writeHead(206, {
         ...headers,
         'Content-Range': `bytes ${start}-${end}/${stat.size}`,
@@ -178,7 +226,7 @@ function serveFile(req, res, filePath, contentType) {
       if (req.method === 'HEAD') return res.end();
       return pipeFileStream(filePath, { start, end }, res);
     }
-    res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+    res.writeHead(416, { ...headers, 'Content-Range': `bytes */${stat.size}` });
     return res.end();
   }
   res.writeHead(200, { ...headers, 'Content-Length': stat.size });

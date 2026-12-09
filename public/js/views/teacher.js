@@ -437,13 +437,16 @@ export function renderTeacherView({
     const isGalleryUnlocked = Boolean(state.isGalleryUnlocked);
 
     const galleryLockToggleHtml = (locationId) => `
-      <div class="gallery-lock-pill ${isGalleryUnlocked ? 'is-unlocked' : 'is-locked'}">
+      <div
+        class="gallery-lock-pill ${isGalleryUnlocked ? 'is-unlocked' : 'is-locked'}"
+        title="${
+          isGalleryUnlocked
+            ? 'Student Gallery: Unlocked (Period 4)'
+            : 'Student Gallery: Locked (Period 3)'
+        }"
+      >
         <span class="gallery-lock-status">
-          ${
-            isGalleryUnlocked
-              ? '🔓 Student Gallery: Unlocked (Period 4)'
-              : '🔒 Student Gallery: Locked (Period 3)'
-          }
+          ${isGalleryUnlocked ? '🔓 Gallery: Open' : '🔒 Gallery: Locked'}
         </span>
         <button
           type="button"
@@ -495,19 +498,17 @@ export function renderTeacherView({
           (p) => p.teamId === team.id && p.stationId === sid
         );
 
-        const isStarted = entry.status !== 'not_started';
-        const metaText = isStarted
-          ? `Stop #${routeOrder} • ${attempts} ${attempts === 1 ? 'try' : 'tries'}${needsHelp ? ' ⚠️' : ''}`
-          : `Stop #${routeOrder}`;
+        const triesText = `${attempts} ${attempts === 1 ? 'try' : 'tries'}${needsHelp ? ' ⚠️' : ''}`;
 
         return `
-          <td>
+          <td class="matrix-country-td">
             <div
               class="matrix-cell status-${entry.status} ${needsHelp ? 'needs-help' : ''}"
               ${matchingPostcard ? `data-open-postcard="${matchingPostcard.id}" style="cursor:pointer;"` : ''}
             >
+              <div class="cell-stop-line">Stop #${routeOrder}</div>
               <div class="cell-status-label">${statusLabel}</div>
-              <div class="cell-meta">${metaText}</div>
+              <div class="cell-tries-line">${triesText}</div>
             </div>
           </td>
         `;
@@ -515,8 +516,8 @@ export function renderTeacherView({
 
       return `
         <tr>
-          <th style="text-align:left; white-space:nowrap;">
-            <span class="team-pill" style="background:${team.color}; font-size:0.85rem; padding:5px 11px;">
+          <th class="matrix-team-row-th">
+            <span class="team-pill" style="background:${team.color}; font-size:0.84rem; padding:5px 11px;">
               ${team.emoji} ${escapeHtml(team.name)}
             </span>
           </th>
@@ -621,6 +622,11 @@ export function renderTeacherView({
       ? filteredPostcards.findIndex((p) => p.id === activeModalPostcard.id)
       : -1;
 
+    const totalTeams = TEAM_LIST.length;
+    const totalCells = TEAM_LIST.length * STATION_ORDER.length;
+    const activeTeamsPct = Math.round((activeTeams / totalTeams) * 100);
+    const completedCellsPct = Math.round((completedCells / totalCells) * 100);
+
     root.innerHTML = `
       <header class="teacher-topbar">
         <div class="teacher-topbar-inner">
@@ -628,10 +634,10 @@ export function renderTeacherView({
             <strong class="font-heading teacher-brand-title">🎄 Teacher Control Center</strong>
             <div class="mode-tabs" role="tablist">
               <button type="button" class="mode-tab ${subView === 'tracker' ? 'is-active' : ''}" data-subview="tracker">
-                📊 Live Hunt Tracker (P3)
+                📊 Live Hunt Tracker
               </button>
               <button type="button" class="mode-tab ${subView === 'gallery' ? 'is-active' : ''}" data-subview="gallery">
-                🖼️ Period 4 Postcard Gallery (${postcards.length})
+                🖼️ Postcard Gallery (${postcards.length})
               </button>
               <button type="button" class="mode-tab ${subView === 'editor' ? 'is-active' : ''}" data-subview="editor">
                 ✏️ Station Content Editor
@@ -641,11 +647,8 @@ export function renderTeacherView({
 
           <div class="teacher-utility-group">
             ${galleryLockToggleHtml('btn-toggle-gallery-header')}
-            <button type="button" id="btn-open-korea-demo" class="btn-topbar-util">
-              ▶ Korea Tutorial
-            </button>
             <button type="button" id="btn-open-qr-links" class="btn-topbar-util">
-              🔗 Station QR URLs &amp; Routes
+              🔗 Station QR URLs
             </button>
             <button type="button" id="btn-exit-teacher" class="btn-topbar-util">
               ← Student Home
@@ -659,43 +662,57 @@ export function renderTeacherView({
           subView === 'tracker'
             ? `
           <section class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-card-top">
-                <div class="kpi-value">${activeTeams} / 4</div>
-                <span class="kpi-icon-badge kpi-icon-teams" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                </span>
-              </div>
-              <div class="kpi-label">Teams Active</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-card-top">
-                <div class="kpi-value">${completedCells} / ${TEAM_LIST.length * STATION_ORDER.length}</div>
-                <span class="kpi-icon-badge kpi-icon-check" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                </span>
-              </div>
-              <div class="kpi-label">Stations Completed</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-card-top">
-                <div class="kpi-value">${postcards.length}</div>
-                <span class="kpi-icon-badge kpi-icon-mail" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-                </span>
-              </div>
-              <div class="kpi-label">Postcards Published</div>
-            </div>
-            <div class="kpi-card ${strugglingCells >= 1 ? 'is-alert' : ''}">
-              <div class="kpi-card-top">
-                <div class="kpi-value" style="color:${strugglingCells >= 1 ? '#BE123C' : 'var(--forest-800)'};">
-                  ${strugglingCells}
+            <div class="kpi-card kpi-accent-blue">
+              <div>
+                <div class="kpi-card-top">
+                  <div class="kpi-value">${activeTeams} / ${totalTeams}</div>
+                  <span class="kpi-icon-badge kpi-icon-teams" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  </span>
                 </div>
-                <span class="kpi-icon-badge ${strugglingCells >= 1 ? 'kpi-icon-alert' : 'kpi-icon-neutral'}" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-                </span>
+                <div class="kpi-label">Teams Active</div>
               </div>
-              <div class="kpi-label">Groups w/ ≥2 Quiz Tries</div>
+              <div class="kpi-progress-track" role="progressbar" aria-label="Teams Active" aria-valuenow="${activeTeams}" aria-valuemin="0" aria-valuemax="${totalTeams}">
+                <div class="kpi-progress-fill kpi-progress-blue" style="width:${activeTeamsPct}%;"></div>
+              </div>
+            </div>
+            <div class="kpi-card kpi-accent-green">
+              <div>
+                <div class="kpi-card-top">
+                  <div class="kpi-value">${completedCells} / ${totalCells}</div>
+                  <span class="kpi-icon-badge kpi-icon-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                  </span>
+                </div>
+                <div class="kpi-label">Stations Completed</div>
+              </div>
+              <div class="kpi-progress-track" role="progressbar" aria-label="Stations Completed" aria-valuenow="${completedCells}" aria-valuemin="0" aria-valuemax="${totalCells}">
+                <div class="kpi-progress-fill kpi-progress-green" style="width:${completedCellsPct}%;"></div>
+              </div>
+            </div>
+            <div class="kpi-card kpi-accent-gold">
+              <div>
+                <div class="kpi-card-top">
+                  <div class="kpi-value">${postcards.length}</div>
+                  <span class="kpi-icon-badge kpi-icon-mail" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                  </span>
+                </div>
+                <div class="kpi-label">Postcards Published</div>
+              </div>
+            </div>
+            <div class="kpi-card kpi-accent-coral ${strugglingCells >= 1 ? 'is-alert' : ''}">
+              <div>
+                <div class="kpi-card-top">
+                  <div class="kpi-value" style="color:${strugglingCells >= 1 ? '#BE123C' : 'var(--forest-800)'};">
+                    ${strugglingCells}
+                  </div>
+                  <span class="kpi-icon-badge ${strugglingCells >= 1 ? 'kpi-icon-alert' : 'kpi-icon-neutral'}" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                  </span>
+                </div>
+                <div class="kpi-label">Groups w/ ≥2 Quiz Tries</div>
+              </div>
             </div>
           </section>
 
@@ -712,10 +729,10 @@ export function renderTeacherView({
                 <table class="matrix-table">
                   <thead>
                     <tr>
-                      <th style="text-align:left;">Team</th>
+                      <th class="matrix-team-th">Team</th>
                       ${STATION_ORDER.map(
                         (sid) => `
-                          <th>
+                          <th class="matrix-country-th">
                             <span class="matrix-th-inner">
                               ${renderFlagSvg(sid)}
                               <span>${escapeHtml(STATIONS[sid].country)}</span>
@@ -1048,10 +1065,6 @@ export function renderTeacherView({
 
     root.querySelector('#btn-exit-teacher')?.addEventListener('click', () => {
       onExitTeacher();
-    });
-
-    root.querySelector('#btn-open-korea-demo')?.addEventListener('click', () => {
-      onOpenStationUrl('demo');
     });
 
     wireEditor();

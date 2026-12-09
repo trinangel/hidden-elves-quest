@@ -143,14 +143,14 @@ function renderRoute() {
     return;
   }
 
-  // Korea Practice Demo is strictly Teacher-only
+  // How to Play (Korea Practice Tutorial) accessible from the Landing Page
   if (station === 'demo') {
-    if (!isTeacherUnlocked()) {
+    const teamId = activeTeam || 'red';
+    const backToLanding = () => {
+      store.setActiveTeam(null);
       setQueryParams({});
       renderRoute();
-      return;
-    }
-    const teamId = activeTeam || 'red';
+    };
     mountView(
       renderStationView({
         root,
@@ -160,18 +160,9 @@ function renderRoute() {
           setQueryParams({ station: nextSid });
           renderRoute();
         },
-        onGoToHub: () => {
-          setQueryParams({ mode: 'teacher', view: 'tracker' });
-          renderRoute();
-        },
-        onBackToTeacher: () => {
-          setQueryParams({ mode: 'teacher', view: 'tracker' });
-          renderRoute();
-        },
-        onSwitchTeam: () => {
-          setQueryParams({ mode: 'teacher', view: 'tracker' });
-          renderRoute();
-        },
+        onGoToHub: backToLanding,
+        onBackToTeacher: backToLanding,
+        onSwitchTeam: backToLanding,
         onToast: showToast
       })
     );
@@ -275,6 +266,11 @@ function renderRoute() {
         } else {
           setQueryParams({});
         }
+        renderRoute();
+      },
+      onOpenTutorial: () => {
+        store.setActiveTeam(null);
+        setQueryParams({ station: 'demo' });
         renderRoute();
       },
       onOpenStudentGallery: () => {

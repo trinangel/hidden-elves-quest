@@ -710,78 +710,294 @@ export function createIllustratedSnapshot(stationId, teamId = 'red') {
   const station = STATIONS[stationId] || STATIONS.demo;
   const team = TEAMS[teamId] || TEAMS.red;
 
+  // True 4:3 postcard canvas so .photo-preview-frame (aspect-ratio: 4/3) never crops edges
+  const W = 640;
+  const H = 480;
   const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 420;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
 
   const palettes = {
-    demo: ['#183654', '#2E5B7D', '#F2C94C', '🎄🎂✨'],
-    mexico: ['#2A1D4B', '#5C2F6B', '#F2C94C', '🕯️🪅🎉'],
-    japan: ['#142447', '#2B4C8C', '#FF8FA3', '💡🍓🍰'],
-    australia: ['#0077B6', '#48CAE4', '#FFD166', '☀️🏄🍖'],
-    norway: ['#163D2B', '#285E45', '#FFF3B0', '🧹🧙‍♀️❄️'],
-    ethiopia: ['#078930', '#1E5B3A', '#FCDD09', '🤍🥁🏑']
+    demo: ['#183654', '#2E5B7D', '#F2C94C', ['🎄', '🎂', '✨']],
+    mexico: ['#2A1D4B', '#5C2F6B', '#F2C94C', ['🕯️', '🪅', '🎉']],
+    japan: ['#142447', '#2B4C8C', '#FF8FA3', ['🎄', '🍗', '🍰']],
+    australia: ['#006BA6', '#0096C7', '#FFD166', ['☀️', '🏄', '🍖']],
+    norway: ['#163D2B', '#285E45', '#FFF3B0', ['🧹', '🧙‍♀️', '❄️']],
+    ethiopia: ['#0A6E2A', '#1E5B3A', '#FCDD09', ['🕯️', '🥁', '🏑']]
   };
-  const [bgTop, bgBottom, accent, icons] = palettes[stationId] || palettes.demo;
+  const [bgTop, bgBottom, accent, stickers] = palettes[stationId] || palettes.demo;
 
-  const grad = ctx.createLinearGradient(0, 0, 0, 420);
+  // 1. Outer cream postcard paper + festive airmail holiday stripe frame
+  ctx.fillStyle = '#FFFDF8';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  const stripeW = 22;
+  const stripeColors = [team.color, '#FFFDF8', '#1E6B45', '#FFFDF8', accent, '#FFFDF8'];
+  let stripeIdx = 0;
+  for (let offset = -H; offset < W + H; offset += stripeW) {
+    ctx.fillStyle = stripeColors[stripeIdx % stripeColors.length];
+    stripeIdx += 1;
+    ctx.beginPath();
+    ctx.moveTo(offset, 0);
+    ctx.lineTo(offset + stripeW, 0);
+    ctx.lineTo(offset + stripeW - H, H);
+    ctx.lineTo(offset - H, H);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Warm cream inner postcard mat
+  ctx.fillStyle = '#FFFDF8';
+  ctx.beginPath();
+  ctx.roundRect(11, 11, W - 22, H - 22, 20);
+  ctx.fill();
+
+  // 2. Country gradient stage with generous inner padding
+  const stageX = 20;
+  const stageY = 20;
+  const stageW = W - 40;
+  const stageH = H - 40;
+  const grad = ctx.createLinearGradient(0, stageY, 0, stageY + stageH);
   grad.addColorStop(0, bgTop);
   grad.addColorStop(1, bgBottom);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 640, 420);
+  ctx.beginPath();
+  ctx.roundRect(stageX, stageY, stageW, stageH, 16);
+  ctx.fill();
 
-  // Decorative stars
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-  for (let i = 0; i < 14; i += 1) {
-    const x = (i * 97 + 45) % 600;
-    const y = (i * 53 + 30) % 210;
+  // Subtle stitched inner postcard border
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 253, 248, 0.34)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([7, 6]);
+  ctx.beginPath();
+  ctx.roundRect(stageX + 10, stageY + 10, stageW - 20, stageH - 20, 12);
+  ctx.stroke();
+  ctx.restore();
+
+  // Twinkling background snow/stars
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  for (let i = 0; i < 16; i += 1) {
+    const x = 44 + ((i * 97 + 31) % (W - 88));
+    const y = 38 + ((i * 53 + 19) % 190);
     ctx.beginPath();
-    ctx.arc(x, y, (i % 3) + 2, 0, Math.PI * 2);
+    ctx.arc(x, y, (i % 3) + 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Team badge banner
+  const padX = 50; // 30px inside the gradient stage so text never crowds edges
+
+  // 3. Team badge pill (top-left)
+  ctx.save();
+  ctx.font = '600 20px "Lexend", "Segoe UI", sans-serif';
+  const teamLabel = `${team.emoji} ${team.name}`;
+  const pillW = Math.max(196, Math.ceil(ctx.measureText(teamLabel).width) + 38);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.22)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
   ctx.fillStyle = team.color;
   ctx.beginPath();
-  ctx.roundRect(36, 32, 230, 48, 24);
+  ctx.roundRect(padX, 46, pillW, 44, 22);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '600 22px "Lexend", "Segoe UI", sans-serif';
-  ctx.fillText(`${team.emoji} ${team.name}`, 56, 63);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(teamLabel, padX + 18, 69);
+  ctx.restore();
 
-  // Country title
+  // 4. Festive Perforated Postage Stamp & Postmark (top-right)
+  const stampX = W - padX - 88;
+  const stampY = 44;
+  const stampW = 88;
+  const stampH = 100;
+
+  // Wavy postmark cancellation lines + circular postmark seal
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 253, 248, 0.42)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(stampX - 18, stampY + 52, 24, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = '700 9px "Lexend", "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(255, 253, 248, 0.68)';
+  ctx.textAlign = 'center';
+  ctx.fillText('NORTH POLE', stampX - 18, stampY + 49);
+  ctx.fillText('DEC 25', stampX - 18, stampY + 60);
+  for (let row = 0; row < 3; row += 1) {
+    const wy = stampY + 38 + row * 12;
+    ctx.beginPath();
+    ctx.moveTo(stampX - 56, wy);
+    ctx.bezierCurveTo(stampX - 42, wy - 5, stampX - 28, wy + 5, stampX - 10, wy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Stamp paper with perforated edge dots
+  ctx.save();
+  ctx.translate(stampX + stampW / 2, stampY + stampH / 2);
+  ctx.rotate(0.04);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.26)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = '#FFFDF8';
+  ctx.beginPath();
+  ctx.roundRect(-stampW / 2, -stampH / 2, stampW, stampH, 6);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+
+  // Inner colored stamp frame
+  ctx.fillStyle = team.color;
+  ctx.beginPath();
+  ctx.roundRect(-stampW / 2 + 7, -stampH / 2 + 7, stampW - 14, stampH - 14, 4);
+  ctx.fill();
+
+  // Perforation notches along stamp border
+  ctx.fillStyle = bgTop;
+  for (let px = -stampW / 2 + 10; px <= stampW / 2 - 10; px += 11) {
+    ctx.beginPath();
+    ctx.arc(px, -stampH / 2, 3, 0, Math.PI * 2);
+    ctx.arc(px, stampH / 2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let py = -stampH / 2 + 10; py <= stampH / 2 - 10; py += 11) {
+    ctx.beginPath();
+    ctx.arc(-stampW / 2, py, 3, 0, Math.PI * 2);
+    ctx.arc(stampW / 2, py, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '34px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  ctx.fillText('🎄', 0, -6);
+  ctx.font = '700 10px "Lexend", "Segoe UI", sans-serif';
+  ctx.fillStyle = '#FFF4D2';
+  ctx.fillText('ELF POST ★ 25', 0, 30);
+  ctx.restore();
+
+  // 5. Country Title & Subtitle (padded cleanly at padX = 50)
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
   ctx.fillStyle = accent;
-  ctx.font = '700 42px "Quicksand", "Segoe UI", sans-serif';
-  ctx.fillText(station.country.toUpperCase(), 38, 138);
+  ctx.font = '700 40px "Quicksand", "Segoe UI", sans-serif';
+  ctx.fillText(station.country.toUpperCase(), padX, 146);
 
   ctx.fillStyle = '#FFFDF8';
-  ctx.font = '500 24px "Lexend", "Segoe UI", sans-serif';
-  ctx.fillText(station.title, 38, 174);
+  ctx.font = '500 22px "Lexend", "Segoe UI", sans-serif';
+  ctx.fillText(station.title, padX, 180);
+  ctx.restore();
 
-  // Illustrated stage card
-  ctx.fillStyle = 'rgba(255, 253, 248, 0.16)';
+  // 6. Middle Sticker Showcase Stage
+  const bannerX = padX - 4;
+  const bannerY = 206;
+  const bannerW = W - (padX - 4) * 2;
+  const bannerH = 186;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 253, 248, 0.17)';
+  ctx.strokeStyle = 'rgba(255, 253, 248, 0.38)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(38, 206, 564, 146, 22);
+  ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 22);
   ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 
-  ctx.font = '72px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-  ctx.fillText(icons, 76, 300);
+  // Draw the 3 vibrant, full-opacity die-cut stickers with white borders & drop shadows
+  const stickerCentersX = [122, 238, 354];
+  const stickerAngles = [-0.1, 0.07, -0.07];
+  const stickerCenterY = bannerY + bannerH / 2;
 
-  // Cute Elf stamp circle
+  stickers.forEach((icon, idx) => {
+    const cx = stickerCentersX[idx];
+    const cy = stickerCenterY + (idx === 1 ? -5 : 4);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(stickerAngles[idx]);
+    ctx.globalAlpha = 1;
+
+    // White die-cut sticker medallion with drop shadow
+    ctx.shadowColor = 'rgba(8, 22, 36, 0.34)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(-47, -47, 94, 94, 28);
+    ctx.fill();
+
+    // Subtle inner sticker trim ring
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-41, -41, 82, 82, 23);
+    ctx.stroke();
+
+    // Full-opacity vibrant icon with white die-cut contour halo
+    ctx.font = '50px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeText(icon, 0, 3);
+    ctx.fillStyle = '#111111';
+    ctx.globalAlpha = 1;
+    ctx.fillText(icon, 0, 3);
+    ctx.restore();
+  });
+
+  // Cute Elf team seal on the right side of the banner
+  const elfCx = 498;
+  const elfCy = stickerCenterY;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.shadowColor = 'rgba(8, 22, 36, 0.32)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
   ctx.fillStyle = '#FFFDF8';
   ctx.beginPath();
-  ctx.arc(510, 279, 54, 0, Math.PI * 2);
+  ctx.arc(elfCx, elfCy, 54, 0, Math.PI * 2);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
   ctx.strokeStyle = team.color;
   ctx.lineWidth = 6;
   ctx.stroke();
-  ctx.font = '46px "Segoe UI Emoji", sans-serif';
-  ctx.fillText('🧝', 483, 295);
+  ctx.font = '50px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#111111';
+  ctx.fillText('🧝', elfCx, elfCy + 3);
+  ctx.restore();
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.font = '500 18px "Lexend", "Segoe UI", sans-serif';
-  ctx.fillText('Hidden Elves Quest • Classroom Snap', 38, 388);
+  // 7. Footer Caption (cleanly inset at padX = 50)
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.font = '500 17px "Lexend", "Segoe UI", sans-serif';
+  ctx.fillText('Hidden Elves Quest • Classroom Snap', padX, 430);
 
-  return canvas.toDataURL('image/jpeg', 0.72);
+  if (station.elfName) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = accent;
+    ctx.font = '600 16px "Lexend", "Segoe UI", sans-serif';
+    ctx.fillText(`★ ${station.elfBadge || station.elfName}`, W - padX, 430);
+  }
+  ctx.restore();
+
+  return canvas.toDataURL('image/jpeg', 0.86);
 }

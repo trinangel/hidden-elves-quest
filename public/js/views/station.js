@@ -21,7 +21,11 @@ import {
   getTeamRoute,
   isQuestionAnswerCorrect
 } from '../data.js';
-import { compressImageFile } from '../image.js';
+import {
+  captureVideoFrameDataUrl,
+  compressImageFile,
+  isMobileCameraDevice
+} from '../image.js';
 import {
   createIllustratedSnapshot,
   renderElfSvg,
@@ -98,9 +102,8 @@ export function renderStationView({
 
   if (!isDemo) {
     store.markStationStarted(team.id, station.id);
-  }
-  if (isPreview) {
-    drafts.delete(`preview:${station.id}`);
+  } else {
+    drafts.delete(`${isPreview ? 'preview' : team.id}:${station.id}`);
   }
 
   const narrator = new NarratorController();
@@ -110,15 +113,56 @@ export function renderStationView({
   let scrollHandler = null;
   let scrollRafId = null;
   let lastSyncSig = '';
+  let webcamStream = null;
+  let webcamModalOpen = false;
+  let webcamKeyHandler = null;
+
+  const stopWebcamStream = () => {
+    if (webcamStream) {
+      webcamStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      webcamStream = null;
+    }
+    const liveVideo = root.querySelector('#webcam-preview-video');
+    if (liveVideo) {
+      liveVideo.pause();
+      liveVideo.srcObject = null;
+    }
+    if (webcamKeyHandler) {
+      document.removeEventListener('keydown', webcamKeyHandler);
+      webcamKeyHandler = null;
+    }
+    webcamModalOpen = false;
+  };
 
   const computeSyncSig = () => {
     const s = store.getState();
+    const ownPostcard =
+      s.postcards?.find((p) => p.teamId === team.id && p.stationId === station.id) || null;
     return JSON.stringify([
       s.stationContent?.[station.id] || null,
       s.progress?.[team.id] || null,
-      s.postcards?.length || 0,
+      ownPostcard ? [ownPostcard.id, ownPostcard.timestamp, ownPostcard.caption, ownPostcard.hashtag] : null,
       s.customClues || null
     ]);
+  };
+
+  const isMediaCompletedNow = () => {
+    const stationProg = isDemo ? null : store.getTeamStationProgress(team.id, station.id);
+    const existingPostcard = isDemo ? null : store.getPostcard(team.id, station.id);
+    const draft = getDraft(isPreview ? 'preview' : team.id, station.id, station, existingPostcard);
+    const quizPassedNow = isDemo ? draft.demoPassed : Boolean(stationProg?.quizPassed);
+    const isCompletedNow = isDemo
+      ? Boolean(existingPostcard || draft.justPublished)
+      : stationProg?.status === 'completed' || Boolean(existingPostcard);
+    return isDemo
+      ? Boolean(draft.demoMediaCompleted || quizPassedNow || isCompletedNow)
+      : Boolean(stationProg?.mediaCompleted || quizPassedNow || isCompletedNow);
   };
 
   const paint = () => {
@@ -128,7 +172,7 @@ export function renderStationView({
     const stationProg = isDemo
       ? null
       : store.getTeamStationProgress(team.id, station.id);
-    const existingPostcard = isPreview ? null : store.getPostcard(team.id, station.id);
+    const existingPostcard = isDemo ? null : store.getPostcard(team.id, station.id);
     const draft = getDraft(isPreview ? 'preview' : team.id, station.id, station, existingPostcard);
 
     const quizPassed = isDemo ? draft.demoPassed : Boolean(stationProg?.quizPassed);
@@ -287,6 +331,17 @@ export function renderStationView({
       })
       .join('');
 
+    const mediaSig = `${station.videoUrl || ''}|${station.audioUrl || ''}`;
+    const prevMediaStage = root.querySelector('.media-stage');
+    const reuseMediaStage = Boolean(
+      prevMediaStage &&
+        (station.videoUrl || station.audioUrl) &&
+        prevMediaStage.dataset.mediaSig === mediaSig &&
+        prevMediaStage.querySelector('#station-video')
+    );
+    if (reuseMediaStage) {
+      prevMediaStage.remove();
+    }
     root.querySelectorAll('audio, video').forEach((m) => m.pause());
 
     root.innerHTML = `
@@ -308,10 +363,10 @@ export function renderStationView({
                   : isDemo
                   ? `
                 <span class="team-pill" style="background:var(--forest-800);">
-                  🎓 Teacher Tutorial
+                  🎮 How to Play
                 </span>
                 <span style="font-weight:800; font-size:0.9rem; color:var(--forest-800);">
-                  Korea Practice Demo
+                  Korea Practice Tutorial
                 </span>
               `
                   : `
@@ -327,7 +382,7 @@ export function renderStationView({
             <div style="display:flex; gap:8px;">
               ${
                 isDemo
-                  ? `<button type="button" id="btn-back-teacher" class="btn btn-forest btn-sm">${isPreview ? '← Back to Station Editor' : '← Back to Teacher View'}</button>`
+                  ? `<button type="button" id="btn-back-teacher" class="btn btn-forest btn-sm">${isPreview ? '← Back to Station Editor' : '← Back to Elf Teams'}</button>`
                   : `<button type="button" id="btn-switch-team" class="btn btn-outline btn-sm">
                       ⇄ Switch Team
                     </button>`
@@ -364,7 +419,7 @@ export function renderStationView({
             </div>
           </div>
 
-          <div class="media-stage">
+          <div class="media-stage" data-media-sig="${escapeHtml(mediaSig)}">
             <div class="media-viewport">
               ${
                 station.videoUrl
@@ -372,6 +427,7 @@ export function renderStationView({
                 <video
                   id="station-video"
                   class="station-video"
+                  preload="auto"
                   playsinline
                   src="${escapeHtml(station.videoUrl)}"
                 ></video>
@@ -575,8 +631,8 @@ export function renderStationView({
                   ${
                     draft.photoDataUrl
                       ? `<img src="${draft.photoDataUrl}" alt="${escapeHtml(team.name)} at ${escapeHtml(station.country)}">`
-                      : `<div style="padding:18px; color:var(--ink-500); font-weight:800;">
-                          📷 No team photo yet.<br>Tap Take Photo below!
+                      : `<div style="padding:18px; color:var(--ink-500); font-weight:600;">
+                          📷 No team photo yet.<br>Tap Take a Picture below!
                         </div>`
                   }
                 </div>
@@ -597,7 +653,7 @@ export function renderStationView({
 
                 <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">
                   <button type="button" id="btn-take-photo" class="btn btn-primary">
-                    📷 Take / Upload Photo
+                    📷 Take a Picture
                   </button>
                   <button type="button" id="btn-choose-gallery" class="btn btn-outline btn-sm">
                     🖼️ Gallery
@@ -709,7 +765,7 @@ export function renderStationView({
                 isPreview
                   ? '🎉 Preview Complete!'
                   : isDemo
-                  ? '🎉 Demo Done! Ready for Quest!'
+                  ? '🎉 Demo Finished! Are You Ready?'
                   : nextInfo.isComplete
                     ? `🎉 All ${route.length} Elves Found!`
                     : `🌟 Great Job, ${escapeHtml(team.name)}!`
@@ -720,20 +776,36 @@ export function renderStationView({
               isDemo
                 ? `
               <div class="clue-box">
-                <div style="font-size:1.08rem; font-weight:900; color:var(--forest-800);">
-                  🎓 ${isPreview ? 'Preview Complete!' : 'Tutorial Complete!'}
-                </div>
-                <p style="margin:6px 0 0; color:var(--ink-700);">
-                  ${
-                    isPreview
-                      ? 'You tested the full student flow. Nothing from this preview was saved to live classroom data.'
-                      : 'Students are ready to pick their Elf Team and scan their first hallway QR code!'
-                  }
-                </p>
+                ${
+                  isPreview
+                    ? `
+                  <div style="font-size:1.08rem; font-weight:900; color:var(--forest-800);">
+                    🎓 Preview Complete!
+                  </div>
+                  <p style="margin:6px 0 0; color:var(--ink-700);">
+                    You tested the full student flow. Nothing from this preview was saved to live classroom data.
+                  </p>
+                `
+                    : `
+                  <div class="how-to-play-card-heading">
+                    🧭 How to Play:
+                  </div>
+                  <p class="how-to-play-card-subtitle">
+                    This is a team activity.
+                  </p>
+                  <ol class="how-to-play-steps">
+                    <li>With your team, read the hint!</li>
+                    <li>Use the hint to find the hidden elf!</li>
+                    <li>Scan the elf's QR code.</li>
+                    <li>Like this practice round, watch the video, answer the quiz, and send a postcard!</li>
+                    <li>Change the leader each round.</li>
+                  </ol>
+                `
+                }
               </div>
               <div style="margin-top:16px;">
                 <button type="button" id="btn-back-teacher-step4" class="btn btn-forest btn-lg">
-                  ${isPreview ? '← Back to Station Editor' : '← Back to Teacher View'}
+                  ${isPreview ? '← Back to Station Editor' : '← Back to Elf Teams'}
                 </button>
               </div>
             `
@@ -838,6 +910,39 @@ export function renderStationView({
             : ''
         }
       </main>
+
+      <div id="webcam-capture-modal" class="modal-backdrop" hidden>
+        <div class="modal-card webcam-modal-card" role="dialog" aria-modal="true" aria-labelledby="webcam-modal-title">
+          <div class="webcam-modal-header">
+            <div>
+              <h2 id="webcam-modal-title" style="margin:0; font-size:1.22rem; color:var(--forest-900);">
+                📷 Take a ${escapeHtml(station.country)} Postcard Photo
+              </h2>
+              <p class="webcam-pose-hint">
+                📸 <strong>Pose Idea:</strong> ${escapeHtml(station.propsPrompt)}
+              </p>
+            </div>
+            <button type="button" id="btn-close-webcam" class="btn btn-outline btn-sm">✕ Close</button>
+          </div>
+
+          <div class="webcam-preview-frame">
+            <video id="webcam-preview-video" class="webcam-preview-video" autoplay playsinline muted></video>
+          </div>
+
+          <p id="webcam-status-text" class="webcam-status-text">
+            Starting camera...
+          </p>
+
+          <div class="webcam-modal-actions">
+            <button type="button" id="btn-snap-webcam" class="btn btn-primary btn-lg" disabled>
+              📸 Snap Photo
+            </button>
+            <button type="button" id="btn-cancel-webcam" class="btn btn-outline">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
       </div>
     `;
 
@@ -863,6 +968,13 @@ export function renderStationView({
     root.querySelector('#btn-back-teacher')?.addEventListener('click', handleBackToTeacher);
     root.querySelector('#btn-back-teacher-step4')?.addEventListener('click', handleBackToTeacher);
 
+    if (reuseMediaStage && prevMediaStage) {
+      root.querySelector('.media-stage')?.replaceWith(prevMediaStage);
+      prevMediaStage.querySelectorAll('[data-speed]').forEach((b) => {
+        b.classList.toggle('is-active', b.dataset.speed === draft.speed);
+      });
+    }
+
     const playBtn = root.querySelector('#btn-play-clip');
     const playOverlayBtn = root.querySelector('#btn-play-overlay');
     const sceneWrapperEl = root.querySelector('#scene-wrapper');
@@ -882,7 +994,7 @@ export function renderStationView({
     };
 
     const handleStoryComplete = async () => {
-      if (mediaCompleted) return;
+      if (isMediaCompletedNow()) return;
       playSuccessChime();
       onToast('✅ Story complete! Quiz unlocked!');
       if (isDemo) {
@@ -915,8 +1027,36 @@ export function renderStationView({
       }));
     };
 
+    const getSentenceTargetTime = (idx, dur) => {
+      const count = Math.max(1, station.sentences.length);
+      const safeIdx = Math.max(0, Math.min(count - 1, idx));
+      if (
+        Array.isArray(station.sentenceTimings) &&
+        station.sentenceTimings.length === count
+      ) {
+        const raw = Math.max(0, Number(station.sentenceTimings[safeIdx]) || 0);
+        return dur > 0 ? Math.min(raw, Math.max(0, dur - 0.05)) : raw;
+      }
+      if (dur > 0) {
+        const bounds = getVideoSentenceBounds(dur);
+        return bounds[safeIdx]?.start ?? 0;
+      }
+      return 0;
+    };
+
     const getSentenceIndexAtTime = (currentTime, dur) => {
-      if (!(dur > 0) || station.sentences.length === 0) return -1;
+      if (station.sentences.length === 0) return -1;
+      if (
+        !(dur > 0) &&
+        Array.isArray(station.sentenceTimings) &&
+        station.sentenceTimings.length === station.sentences.length
+      ) {
+        for (let i = station.sentenceTimings.length - 1; i >= 0; i -= 1) {
+          if (currentTime + 0.04 >= (Number(station.sentenceTimings[i]) || 0)) return i;
+        }
+        return 0;
+      }
+      if (!(dur > 0)) return -1;
       const bounds = getVideoSentenceBounds(dur);
       for (let i = bounds.length - 1; i >= 0; i -= 1) {
         if (currentTime + 0.04 >= bounds[i].start) return i;
@@ -924,40 +1064,152 @@ export function renderStationView({
       return 0;
     };
 
-    let allowSentenceSeek = false;
+    const updatePlaybackUi = () => {
+      const sceneWrap = root.querySelector('#scene-wrapper svg');
+      if (sceneWrap) {
+        sceneWrap.classList.toggle('scene-playing', videoEl ? !videoEl.paused : narrator.isPlaying);
+      }
+      if (playOverlayBtn && !videoEl) {
+        playOverlayBtn.classList.toggle('is-hidden', narrator.isPlaying);
+      }
+      if (playBtn && !videoEl) {
+        playBtn.textContent = narrator.isPlaying ? '⏸' : '▶';
+      }
+      root.querySelectorAll('[data-sentence-idx]').forEach((el) => {
+        const idx = Number(el.dataset.sentenceIdx);
+        el.classList.toggle('is-speaking', idx === activeSentenceIdx);
+      });
+    };
 
-    if (videoEl) {
-      let maxWatchedTime = 0;
-      let continuousFromStart = true;
-      videoEl.playbackRate = draft.speed === 'slow' ? 0.8 : 1.0;
+    const getActiveRate = () => (draft.speed === 'slow' ? 0.8 : 1.0);
+
+    const startStoryPlayback = () => {
+      if (videoEl) {
+        videoEl.playbackRate = getActiveRate();
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {});
+        }
+      } else if (narrator.isPaused) {
+        narrator.resume();
+      } else {
+        narrator.playSentences(station.sentences, 0);
+      }
+    };
+
+    const toggleStoryPlayback = () => {
+      if (videoEl) {
+        if (videoEl.paused) startStoryPlayback();
+        else videoEl.pause();
+        return;
+      }
+      if (narrator.isPlaying) {
+        narrator.pause();
+      } else if (narrator.isPaused) {
+        narrator.resume();
+      } else {
+        narrator.playSentences(station.sentences, 0);
+      }
+    };
+
+    if (videoEl && !videoEl.dataset.bound) {
+      videoEl.dataset.bound = '1';
+      videoEl._maxWatchedTime = 0;
+      videoEl._continuousFromStart = true;
+      videoEl._pendingMetadataSeek = null;
+      videoEl._programmaticSeek = null;
+
+      videoEl.playbackRate = getActiveRate();
       videoEl.addEventListener('loadedmetadata', () => {
-        updateTimelineUi(0, videoEl.duration || 0, 0);
+        if (typeof videoEl._pendingMetadataSeek === 'function') {
+          const fn = videoEl._pendingMetadataSeek;
+          videoEl._pendingMetadataSeek = null;
+          fn();
+          return;
+        }
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+        const cur = videoEl.currentTime || 0;
+        updateTimelineUi(cur, dur, dur > 0 ? cur / dur : 0);
       });
       videoEl.addEventListener('play', () => {
         narrator.stop();
         playOverlayBtn?.classList.add('is-hidden');
         if (playBtn) playBtn.textContent = '⏸';
-        const dur = videoEl.duration || 0;
+        root.querySelector('#scene-wrapper svg')?.classList.add('scene-playing');
+        const pending = videoEl._programmaticSeek;
+        if (pending && Date.now() < pending.expiresAt) {
+          activeSentenceIdx = pending.idx;
+          updatePlaybackUi();
+          return;
+        }
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
         if (dur > 0) {
           activeSentenceIdx = getSentenceIndexAtTime(videoEl.currentTime, dur);
           updatePlaybackUi();
         }
       });
+      videoEl.addEventListener('playing', () => {
+        const pending = videoEl._programmaticSeek;
+        if (
+          pending &&
+          !pending.retried &&
+          Date.now() < pending.expiresAt &&
+          pending.targetTime > 0.25 &&
+          videoEl.currentTime < 0.2 &&
+          !videoEl.seeking
+        ) {
+          pending.retried = true;
+          try {
+            videoEl.currentTime = pending.targetTime;
+          } catch {
+            // ignore
+          }
+        }
+      });
+      videoEl.addEventListener('seeked', () => {
+        const pending = videoEl._programmaticSeek;
+        if (
+          pending &&
+          Math.abs(videoEl.currentTime - pending.targetTime) <= 0.8
+        ) {
+          videoEl._programmaticSeek = null;
+        }
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+        if (dur > 0) {
+          updateTimelineUi(videoEl.currentTime, dur, videoEl.currentTime / dur);
+          const idxNow = getSentenceIndexAtTime(videoEl.currentTime, dur);
+          if (idxNow >= 0) {
+            draft.heardSentences.add(idxNow);
+            activeSentenceIdx = idxNow;
+            updatePlaybackUi();
+          }
+        }
+      });
       videoEl.addEventListener('pause', () => {
         playOverlayBtn?.classList.remove('is-hidden');
         if (playBtn) playBtn.textContent = '▶';
+        root.querySelector('#scene-wrapper svg')?.classList.remove('scene-playing');
       });
       videoEl.addEventListener('timeupdate', () => {
-        if (!videoEl.seeking && videoEl.currentTime > maxWatchedTime) {
-          maxWatchedTime = videoEl.currentTime;
+        const pending = videoEl._programmaticSeek;
+        if (pending && Date.now() < pending.expiresAt) {
+          if (Math.abs(videoEl.currentTime - pending.targetTime) > 0.8) {
+            return;
+          }
+          videoEl._programmaticSeek = null;
         }
-        const dur = videoEl.duration || 0;
+        if (videoEl.seeking) return;
+
+        if (videoEl.currentTime > (videoEl._maxWatchedTime || 0)) {
+          videoEl._maxWatchedTime = videoEl.currentTime;
+        }
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
         const ratio = dur > 0 ? videoEl.currentTime / dur : 0;
         updateTimelineUi(videoEl.currentTime, dur, ratio);
 
         if (dur > 0 && (!videoEl.paused || videoEl.currentTime > 0)) {
           const nextIdx = getSentenceIndexAtTime(videoEl.currentTime, dur);
-          if (nextIdx >= 0 && !videoEl.seeking) {
+          if (nextIdx >= 0) {
             draft.heardSentences.add(nextIdx);
           }
           if (nextIdx !== activeSentenceIdx) {
@@ -968,29 +1220,21 @@ export function renderStationView({
       });
       videoEl.addEventListener('seeking', () => {
         if (videoEl.currentTime <= 0.25) {
-          continuousFromStart = true;
-        }
-        if (allowSentenceSeek) {
-          allowSentenceSeek = false;
-          if (videoEl.currentTime > maxWatchedTime + 0.5) {
-            continuousFromStart = false;
-          }
-          return;
-        }
-        if (!mediaCompleted && videoEl.currentTime > maxWatchedTime + 0.5) {
-          videoEl.currentTime = maxWatchedTime;
-          onToast('🔒 Please watch the full video without skipping ahead!');
+          videoEl._continuousFromStart = true;
+        } else if (videoEl.currentTime > (videoEl._maxWatchedTime || 0) + 0.5) {
+          videoEl._continuousFromStart = false;
         }
       });
       videoEl.addEventListener('ended', () => {
+        videoEl._programmaticSeek = null;
         playOverlayBtn?.classList.remove('is-hidden');
         if (playBtn) playBtn.textContent = '▶';
         root.querySelector('#scene-wrapper svg')?.classList.remove('scene-playing');
-        const dur = videoEl.duration || 0;
+        const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
         updateTimelineUi(dur, dur, 1);
         if (station.sentences.length > 0) {
           draft.heardSentences.add(station.sentences.length - 1);
-          if (continuousFromStart) {
+          if (videoEl._continuousFromStart) {
             for (let i = 0; i < station.sentences.length; i += 1) {
               draft.heardSentences.add(i);
             }
@@ -999,22 +1243,14 @@ export function renderStationView({
         activeSentenceIdx = -1;
         updatePlaybackUi();
         if (
-          mediaCompleted ||
-          continuousFromStart ||
+          isMediaCompletedNow() ||
+          videoEl._continuousFromStart ||
           draft.heardSentences.size >= station.sentences.length
         ) {
           handleStoryComplete();
         } else {
           onToast('🎧 Watch all 4 sentences from the beginning to unlock the quiz!');
         }
-      });
-
-      // Animate the illustrated scene while a teacher-uploaded audio track plays
-      videoEl.addEventListener('play', () => {
-        root.querySelector('#scene-wrapper svg')?.classList.add('scene-playing');
-      });
-      videoEl.addEventListener('pause', () => {
-        root.querySelector('#scene-wrapper svg')?.classList.remove('scene-playing');
       });
 
       // Optional separate narration track kept in sync with a (muted) video
@@ -1032,29 +1268,41 @@ export function renderStationView({
           narrationEl.playbackRate = videoEl.playbackRate;
         });
         videoEl.addEventListener('timeupdate', () => {
-          if (Math.abs(narrationEl.currentTime - videoEl.currentTime) > 0.4) {
+          if (!videoEl.seeking && Math.abs(narrationEl.currentTime - videoEl.currentTime) > 0.4) {
             narrationEl.currentTime = videoEl.currentTime;
           }
         });
       }
-    }
 
-    const updatePlaybackUi = () => {
-      const sceneWrap = root.querySelector('#scene-wrapper svg');
-      if (sceneWrap) {
-        sceneWrap.classList.toggle('scene-playing', narrator.isPlaying);
+      playBtn?.addEventListener('click', toggleStoryPlayback);
+      playOverlayBtn?.addEventListener('click', toggleStoryPlayback);
+      sceneWrapperEl?.addEventListener('click', toggleStoryPlayback);
+      if (videoEl.tagName === 'VIDEO') {
+        videoEl.addEventListener('click', toggleStoryPlayback);
       }
-      if (playOverlayBtn && !videoEl) {
-        playOverlayBtn.classList.toggle('is-hidden', narrator.isPlaying);
-      }
-      if (playBtn && !videoEl) {
-        playBtn.textContent = narrator.isPlaying ? '⏸' : '▶';
-      }
-      root.querySelectorAll('[data-sentence-idx]').forEach((el) => {
-        const idx = Number(el.dataset.sentenceIdx);
-        el.classList.toggle('is-speaking', idx === activeSentenceIdx);
+
+      replayBtn?.addEventListener('click', () => {
+        videoEl._pendingMetadataSeek = null;
+        videoEl._programmaticSeek = { idx: 0, targetTime: 0, expiresAt: Date.now() + 1500 };
+        videoEl._continuousFromStart = true;
+        videoEl.currentTime = 0;
+        activeSentenceIdx = 0;
+        updatePlaybackUi();
+        startStoryPlayback();
       });
-    };
+
+      root.querySelectorAll('.media-stage [data-speed]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draft.speed = btn.dataset.speed;
+          const rate = getActiveRate();
+          narrator.setRate(rate);
+          videoEl.playbackRate = rate;
+          root.querySelectorAll('[data-speed]').forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.speed === draft.speed);
+          });
+        });
+      });
+    }
 
     narrator.setCallbacks({
       onSentenceChange: (idx) => {
@@ -1083,74 +1331,39 @@ export function renderStationView({
       }
     });
 
-    const startStoryPlayback = () => {
-      if (videoEl) {
-        videoEl.playbackRate = draft.speed === 'slow' ? 0.8 : 1.0;
-        videoEl.play().catch(() => {});
-      } else if (narrator.isPaused) {
-        narrator.resume();
-      } else {
-        narrator.playSentences(station.sentences, 0);
-      }
-    };
+    if (!videoEl) {
+      playBtn?.addEventListener('click', toggleStoryPlayback);
+      playOverlayBtn?.addEventListener('click', toggleStoryPlayback);
+      sceneWrapperEl?.addEventListener('click', toggleStoryPlayback);
 
-    const toggleStoryPlayback = () => {
-      if (videoEl) {
-        if (videoEl.paused) startStoryPlayback();
-        else videoEl.pause();
-        return;
-      }
-      if (narrator.isPlaying) {
-        narrator.pause();
-      } else if (narrator.isPaused) {
-        narrator.resume();
-      } else {
+      replayBtn?.addEventListener('click', () => {
         narrator.playSentences(station.sentences, 0);
-      }
-    };
+      });
 
-    playBtn?.addEventListener('click', toggleStoryPlayback);
-    playOverlayBtn?.addEventListener('click', toggleStoryPlayback);
-    sceneWrapperEl?.addEventListener('click', toggleStoryPlayback);
-    if (videoEl && videoEl.tagName === 'VIDEO') {
-      videoEl.addEventListener('click', toggleStoryPlayback);
+      root.querySelectorAll('[data-speed]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draft.speed = btn.dataset.speed;
+          const rate = getActiveRate();
+          narrator.setRate(rate);
+          if (!narrator.isPlaying) {
+            const totalSec = estimateStoryDurationMs(station.sentences, rate) / 1000;
+            updateTimelineUi(0, totalSec, 0);
+          }
+          root.querySelectorAll('[data-speed]').forEach((b) => {
+            b.classList.toggle('is-active', b.dataset.speed === draft.speed);
+          });
+          if (narrator.isPlaying) {
+            narrator.playSentences(station.sentences, Math.max(0, activeSentenceIdx));
+          }
+        });
+      });
+    } else {
+      updatePlaybackUi();
     }
-
-    replayBtn?.addEventListener('click', () => {
-      if (videoEl) {
-        allowSentenceSeek = true;
-        videoEl.currentTime = 0;
-        activeSentenceIdx = 0;
-        updatePlaybackUi();
-        startStoryPlayback();
-      } else {
-        narrator.playSentences(station.sentences, 0);
-      }
-    });
 
     root.querySelector('#btn-unlock-play-story')?.addEventListener('click', () => {
       root.querySelector('#step-1')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       startStoryPlayback();
-    });
-
-    root.querySelectorAll('[data-speed]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        draft.speed = btn.dataset.speed;
-        const rate = draft.speed === 'slow' ? 0.8 : 1.0;
-        narrator.setRate(rate);
-        if (videoEl) {
-          videoEl.playbackRate = rate;
-        } else if (!narrator.isPlaying) {
-          const totalSec = estimateStoryDurationMs(station.sentences, rate) / 1000;
-          updateTimelineUi(0, totalSec, 0);
-        }
-        root.querySelectorAll('[data-speed]').forEach((b) => {
-          b.classList.toggle('is-active', b.dataset.speed === draft.speed);
-        });
-        if (!videoEl && narrator.isPlaying) {
-          narrator.playSentences(station.sentences, Math.max(0, activeSentenceIdx));
-        }
-      });
     });
 
     root.querySelectorAll('[data-sentence-idx]').forEach((btn) => {
@@ -1160,22 +1373,36 @@ export function renderStationView({
           narrator.stop();
           activeSentenceIdx = idx;
           updatePlaybackUi();
+
           const seekToSegment = () => {
-            const dur = videoEl.duration || 0;
+            const dur =
+              Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : 0;
+            const targetTime = getSentenceTargetTime(idx, dur);
+            videoEl._pendingMetadataSeek = null;
+            videoEl._programmaticSeek = {
+              idx,
+              targetTime,
+              retried: false,
+              expiresAt: Date.now() + 2500
+            };
+            videoEl.playbackRate = getActiveRate();
+            videoEl.currentTime = targetTime;
             if (dur > 0) {
-              const bounds = getVideoSentenceBounds(dur);
-              const targetSec = bounds[idx]?.start ?? 0;
-              allowSentenceSeek = true;
-              videoEl.currentTime = targetSec;
-              updateTimelineUi(targetSec, dur, targetSec / dur);
+              updateTimelineUi(targetTime, dur, targetTime / dur);
             }
-            startStoryPlayback();
+            const playPromise = videoEl.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+              playPromise.catch(() => {});
+            }
           };
-          if (videoEl.readyState >= 1 && videoEl.duration > 0) {
+
+          if (videoEl.readyState >= 1) {
             seekToSegment();
           } else {
-            videoEl.addEventListener('loadedmetadata', seekToSegment, { once: true });
-            videoEl.load();
+            videoEl._pendingMetadataSeek = seekToSegment;
+            if (videoEl.networkState === 0 || videoEl.networkState === 3) {
+              videoEl.load();
+            }
           }
           return;
         }
@@ -1271,6 +1498,90 @@ export function renderStationView({
     // Postcard Studio controls
     const cameraInput = root.querySelector('#camera-file-input');
     const galleryInput = root.querySelector('#gallery-file-input');
+    const webcamModal = root.querySelector('#webcam-capture-modal');
+    const webcamVideoEl = root.querySelector('#webcam-preview-video');
+    const webcamStatusEl = root.querySelector('#webcam-status-text');
+    const snapWebcamBtn = root.querySelector('#btn-snap-webcam');
+
+    const triggerNativeCameraFallback = () => {
+      if (cameraInput) {
+        cameraInput.value = '';
+        cameraInput.click();
+      }
+    };
+
+    const closeWebcamModal = () => {
+      stopWebcamStream();
+      if (webcamModal) webcamModal.hidden = true;
+    };
+
+    const openWebcamModal = async () => {
+      if (
+        !webcamModal ||
+        !webcamVideoEl ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        triggerNativeCameraFallback();
+        return;
+      }
+
+      stopWebcamStream();
+      webcamModalOpen = true;
+      webcamModal.hidden = false;
+      if (snapWebcamBtn) snapWebcamBtn.disabled = true;
+      if (webcamStatusEl) webcamStatusEl.textContent = 'Starting camera...';
+
+      webcamKeyHandler = (ev) => {
+        if (ev.key === 'Escape' && webcamModalOpen) {
+          closeWebcamModal();
+        }
+      };
+      document.addEventListener('keydown', webcamKeyHandler);
+
+      let stream = null;
+      try {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 1280 }, height: { ideal: 960 } },
+            audio: false
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      } catch {
+        closeWebcamModal();
+        triggerNativeCameraFallback();
+        return;
+      }
+
+      if (!webcamModalOpen) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      webcamStream = stream;
+      webcamVideoEl.srcObject = stream;
+
+      const markReady = () => {
+        if (!webcamModalOpen) return;
+        if (snapWebcamBtn) snapWebcamBtn.disabled = false;
+        if (webcamStatusEl) {
+          webcamStatusEl.textContent = 'Smile together and click Snap Photo!';
+        }
+      };
+
+      webcamVideoEl.addEventListener('loadeddata', markReady, { once: true });
+      try {
+        await webcamVideoEl.play();
+        if (webcamVideoEl.readyState >= 2) {
+          markReady();
+        }
+      } catch {
+        closeWebcamModal();
+        triggerNativeCameraFallback();
+      }
+    };
 
     const handleFileSelected = async (file) => {
       if (!file) return;
@@ -1286,10 +1597,37 @@ export function renderStationView({
     };
 
     root.querySelector('#btn-take-photo')?.addEventListener('click', () => {
-      cameraInput?.click();
+      if (isMobileCameraDevice()) {
+        triggerNativeCameraFallback();
+      } else {
+        openWebcamModal();
+      }
     });
+    root.querySelector('#btn-snap-webcam')?.addEventListener('click', () => {
+      if (!webcamVideoEl || webcamVideoEl.readyState < 2) return;
+      try {
+        const dataUrl = captureVideoFrameDataUrl(webcamVideoEl);
+        closeWebcamModal();
+        draft.photoDataUrl = dataUrl;
+        playSuccessChime();
+        paint();
+        onToast('📸 Photo captured!');
+      } catch (err) {
+        closeWebcamModal();
+        onToast(err.message || 'Could not capture webcam photo.');
+      }
+    });
+    root.querySelector('#btn-close-webcam')?.addEventListener('click', closeWebcamModal);
+    root.querySelector('#btn-cancel-webcam')?.addEventListener('click', closeWebcamModal);
+    webcamModal?.addEventListener('click', (ev) => {
+      if (ev.target === webcamModal) closeWebcamModal();
+    });
+
     root.querySelector('#btn-choose-gallery')?.addEventListener('click', () => {
-      galleryInput?.click();
+      if (galleryInput) {
+        galleryInput.value = '';
+        galleryInput.click();
+      }
     });
     cameraInput?.addEventListener('change', (ev) => {
       handleFileSelected(ev.target.files?.[0]);
@@ -1374,7 +1712,7 @@ export function renderStationView({
       draft.justPublished = true;
       playStampFanfare();
 
-      if (!isPreview) {
+      if (!isDemo) {
         await store.publishPostcard({
           teamId: team.id,
           stationId: station.id,
@@ -1506,6 +1844,7 @@ export function renderStationView({
   if (!isPreview) store.startPolling(4000);
 
   const unsubscribe = store.subscribe(() => {
+    if (webcamModalOpen) return;
     // Only re-render when something this checkpoint displays actually changed
     if (computeSyncSig() === lastSyncSig) return;
     // Avoid re-rendering while student is actively typing a caption or custom hashtag
@@ -1520,6 +1859,7 @@ export function renderStationView({
   });
 
   return () => {
+    stopWebcamStream();
     narrator.stop();
     root.querySelectorAll('audio, video').forEach((m) => m.pause());
     if (!isPreview) store.stopPolling();
